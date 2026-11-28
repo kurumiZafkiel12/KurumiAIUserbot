@@ -1487,3 +1487,84 @@ test("0.2.1 清空只走确认流程：旧版立即清空分支不得残留（�
     assert.equal(n, 1, `「${marker}」应只出现 1 次，实际 ${n} 次——疑似残留旧版立即清空代码`);
   }
 });
+
+test("0.2.2 搜索改写判「不搜」：推托句不再整句拿去搜，自动搜索取消、主模型照常答", async () => {
+  let fetchCalls = 0;
+  const f = fixture({
+    config: { searchProvider: "lightpanda" },
+    deps: {
+      lightpandaFetch: async () => {
+        fetchCalls += 1;
+        return "## Search Results\n不该被搜到的内容";
+      },
+    },
+    model: (params) => {
+      const msgs = params.messages || [];
+      if (msgs[0] && String(msgs[0].content || "").includes("改写成一句给搜索引擎的查询词")) {
+        if (params.stream) {
+          return (async function* () {
+            yield { choices: [{ delta: { content: "不搜" } }] };
+          })();
+        }
+        return { choices: [{ message: { content: "不搜" } }] };
+      }
+      const finalText = "那我挑个话题聊聊。";
+      if (params.stream) {
+        return (async function* () {
+          yield { choices: [{ delta: { content: finalText } }] };
+        })();
+      }
+      return { choices: [{ message: { content: finalText } }] };
+    },
+  });
+  await f.handler(f.event("你自己想呗"));
+  assert.equal(fetchCalls, 0, "改写判不搜后不许真的去搜");
+  const all = [...f.sends.map((m) => m.message), ...f.edits.map((e) => e.text)].join("\n");
+  assert.ok(all.includes("那我挑个话题聊聊"), "取消搜索后主模型应照常作答");
+});
+
+test("0.2.2 无话题看新闻：改写归一成「今日热点新闻」再搜，不整句原话搜", async () => {
+  const fetchedUrls = [];
+  const md = [
+    "## Search Results",
+    "1. ",
+    "news.example.comhttps://news.example.com",
+    "",
+    "### 今日热点标题",
+    "[https://news.example.com/a1](https://news.example.com/a1)",
+    "",
+    "今日热点片段：今天有大事发生。",
+  ].join("\n");
+  const f = fixture({
+    config: { searchProvider: "lightpanda" },
+    deps: {
+      lightpandaFetch: async (bin, url) => {
+        fetchedUrls.push(String(url));
+        return md;
+      },
+    },
+    model: (params) => {
+      const msgs = params.messages || [];
+      if (msgs[0] && String(msgs[0].content || "").includes("改写成一句给搜索引擎的查询词")) {
+        if (params.stream) {
+          return (async function* () {
+            yield { choices: [{ delta: { content: "今日热点新闻" } }] };
+          })();
+        }
+        return { choices: [{ message: { content: "今日热点新闻" } }] };
+      }
+      const finalText = "今天有大事。";
+      if (params.stream) {
+        return (async function* () {
+          yield { choices: [{ delta: { content: finalText } }] };
+        })();
+      }
+      return { choices: [{ message: { content: finalText } }] };
+    },
+  });
+  await f.handler(f.event("看看今天有没有什么新闻"));
+  assert.ok(fetchedUrls.length >= 1, "该搜还是要真搜");
+  const first = decodeURIComponent(fetchedUrls[0]);
+  assert.ok(first.includes("今日热点新闻"), "查询词应是改写归一后的");
+  assert.ok(!first.includes("看看今天有没有什么新闻"), "不许整句原话拿去搜");
+});

@@ -736,6 +736,10 @@ parts.push("【消息核实】用户转述的新闻、消息、传闻（有消�
 // （同期服务器日志里生图接口零调用、零失败）。不许编造工具结果、不许许诺稍后
 // 自动补做（它没有醒来自己干活的能力），追问进度必须先真调用一次再回答。
 parts.push("【工具纪律】工具结果只能来自本轮真实调用：没调用就不要描述工具的返回（不许说「工具弹回来说……」），调用失败就如实说失败和原因，不许编一个顺利的进展。你没有稍后自动补做的能力：做不到的事不要许诺，不许说「我盯着、能画了马上给你、过会儿自动发你」这类话；暂时做不了就直说现在做不了、请对方过几分钟再喊你。用户追问进度（「可以了吗」「好了吗」）而之前确有没做完的事时，先重新调用一次那个工具确认，再按真实结果回答，不许凭印象说还在处理中或还在冷却。");
+// 自己定话题与平台实话段（v0.2.2）：群内实测——用户让它「去 X 看看今天有什么新闻」，
+// 它上不了 X 却不说，搜出一堆新闻站首页；用户回「你自己想呗」，它又把原话拿去搜。
+// 让 AI 自己定话题时给它正路（热榜挑话题），上不了的平台要直说。
+parts.push("【自己定话题与平台实话】用户让你自己定话题（「你自己想」「随便看看」这类）时，不要拿用户的原话去搜索：先用热榜工具看今天有什么热点、挑一个接着聊，实在没有合适的就顺着上文聊。有些平台你实际上看不了（比如 X/推特的时间线、要登录才能看的页面），被要求去上面看时直说看不了、只能搜公开网页，不要假装已经上去看过，更不要把「搜到的全是首页」说成在那个平台上没找到。");
 // 本轮特别指令（如刷量回绝）：调用方按本轮问题判定后注入，只对这一轮生效。
 if (extraNote) parts.push(extraNote);
 // 工具说明：告诉模型有哪些内置工具、实时数据必须先调工具（身份断言仍保持最末尾）。
@@ -781,7 +785,11 @@ throw err;
 
 /** 搜索前的 AI 意图改写（v0.9.16）：机械清洗分不清对象歧义（「X 上的用户『玉米须』」
  * 会被当成中药玉米须去搜），搜之前让模型识别平台与对象类型、把原问题改写成一条
- * 查询词。任何失败都回落到传入的兜底查询，绝不阻塞搜索。 */
+ * 查询词。任何失败都回落到传入的兜底查询，绝不阻塞搜索。
+ * v0.2.2 起改写兼任判定（号主定版：能让 AI 判断的不写词表）：这句话压根没有要搜的
+ * 话题时（闲聊、接话、推托句如「你自己想呗」），模型回「不搜」取消本轮自动搜索，
+ * 不再硬编一条查询词把原话整句拿去搜；暂定查询词一并给它看，话题兜底捞回的
+ * 推托句同样会被否掉。明确回「不搜」时本函数返回空串，与失败回落兜底严格区分。 */
 async function rewriteSearchQuery(rawQuestion, fallback) {
 try {
 const out = await askModelOnce(
@@ -789,12 +797,14 @@ const out = await askModelOnce(
 {
 role: "system",
 content:
-"你负责把用户的问题改写成一句给搜索引擎的查询词。规则：只输出查询词本身一行，不要解释、不要引号；保留关键专名；问题里提到平台（X/推特/B站/知乎/微博/GitHub 等）时把平台名写进查询；问的是某个平台上的用户/账号时，按『平台名 + 用户名 + 用户』组织查询，不要把用户名当普通名词；问新闻事件就保留事件关键词；问概念/事物就保留事物名加问题关键词。",
+"你负责把用户的问题改写成一句给搜索引擎的查询词。规则：只输出查询词本身一行，不要解释、不要引号；保留关键专名；问题里提到平台（X/推特/B站/知乎/微博/GitHub 等）时把平台名写进查询；问的是某个平台上的用户/账号时，按『平台名 + 用户名 + 用户』组织查询，不要把用户名当普通名词；问新闻事件就保留事件关键词；问概念/事物就保留事物名加问题关键词。例外一：这句话根本没有要搜的话题时（闲聊、接话，或「你自己想」「随便」「都行」这类让对方自己定话题的话），或者暂定查询词本身就不是话题，只输出「不搜」两个字，不要硬编查询词。例外二：用户只是想看看今天有什么新闻/热点、没提任何具体事件时，查询词就写「今日热点新闻」，不要照抄原句。",
 },
-{ role: "user", content: String(rawQuestion || "") },
+{ role: "user", content: `用户原话：${String(rawQuestion || "")}\n暂定查询词：${String(fallback || "")}` },
 ],
 { coolDownOnFail: false },
 );
+const firstLine = String(out || "").split("\n")[0].trim().replace(/[。.\s]/g, "");
+if (firstLine === "不搜") return "";
 return sanitizeRewrittenQuery(out, fallback);
 } catch (err) {
 logger.error(`搜索查询改写失败：${err.message}`);
@@ -2901,9 +2911,14 @@ if (timer) clearTimeout(timer);
         break;
       }
     }
-    const plan = planSearch(question, { hasKey: Boolean(config.searchApiKey), hasPhoto: false, provider: config.searchProvider, fallbackQuery, hasHistory: store.get(chatId, senderId).length > 0 });
-    // AI 意图改写：识别平台/对象后改写查询词（失败回落清洗结果，不阻塞）。
-    if (plan) plan.query = await rewriteSearchQuery(question, plan.query);
+    let plan = planSearch(question, { hasKey: Boolean(config.searchApiKey), hasPhoto: false, provider: config.searchProvider, fallbackQuery, hasHistory: store.get(chatId, senderId).length > 0 });
+    // AI 意图改写兼判定：识别平台/对象后改写查询词（失败回落清洗结果，不阻塞）；
+    // 模型明确判「不搜」（没有话题）时取消本轮自动搜索，交给主模型自由作答。
+    if (plan) {
+      const judged = await rewriteSearchQuery(question, plan.query);
+      if (judged) plan.query = judged;
+      else plan = null;
+    }
     if (plan) {
       try {
         if (plan.mode === "lightpanda") {
