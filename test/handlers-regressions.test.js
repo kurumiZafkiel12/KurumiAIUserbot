@@ -679,13 +679,16 @@ test("v0.9.4 换模型：模型列表拉不到时，直接发模型名全文也�
   assert.equal(saved.providerOverrides.default.model, "typed-model");
 });
 
-test("v0.9.20 加生图api 分步添加：四步走完落盘为生图提供方，key 不回显不进模型", async () => {
-  const f = fixture();
+test("v0.9.20 加生图api 分步添加：名字→地址→key→列表挑模型，落盘为生图提供方，key 不回显不进模型", async () => {
+  const stubClient = { models: { list: async () => ({ data: [{ id: "gpt-image-1" }, { id: "gpt-image-2" }] }) } };
+  const f = fixture({ deps: { createApiClient: () => stubClient } });
   await f.handler(f.event("/ai 加生图api"));
   await f.handler(f.event("imgone"));
   await f.handler(f.event("https://img.example.com/v1"));
   await f.handler(f.event("FAKE-IMAGE-KEY"));
-  await f.handler(f.event("gpt-image-1"));
+  const listReply = f.sends.map((m) => m.message).join("\n");
+  assert.match(listReply, /gpt-image-2/);
+  await f.handler(f.event("1"));
   const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
   const added = (saved.customProviders || []).find((p) => p.name === "imgone");
   assert.ok(added, "应保存新提供方");
@@ -1567,4 +1570,113 @@ test("0.2.2 无话题看新闻：改写归一成「今日热点新闻」再搜�
   const first = decodeURIComponent(fetchedUrls[0]);
   assert.ok(first.includes("今日热点新闻"), "查询词应是改写归一后的");
   assert.ok(!first.includes("看看今天有没有什么新闻"), "不许整句原话拿去搜");
+});
+
+test("0.2.3 加聊天api 分步：收完 key 自动拉模型列表，回序号挑中落盘，key 不回显", async () => {
+  const stubClient = { models: { list: async () => ({ data: [{ id: "model-a" }, { id: "model-b" }] }) } };
+  const f = fixture({ deps: { createApiClient: () => stubClient } });
+  await f.handler(f.event("/ai 加聊天api"));
+  await f.handler(f.event("myapi"));
+  await f.handler(f.event("https://api.example.com/v1"));
+  await f.handler(f.event("FAKE-CHAT-KEY"));
+  const listReply = f.sends.map((m) => m.message).join("\n");
+  assert.match(listReply, /model-a/);
+  assert.match(listReply, /model-b/);
+  await f.handler(f.event("2"));
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
+  const added = (saved.customProviders || []).find((p) => p.name === "myapi");
+  assert.ok(added, "应保存新提供方");
+  assert.equal(added.model, "model-b");
+  assert.equal(added.image, undefined);
+  assert.ok(!f.sends.some((m) => m.message.includes("FAKE-CHAT-KEY")), "key 不得回显");
+});
+
+test("0.2.3 加聊天api：模型列表拉不到时退回发模型名全文，照常落盘", async () => {
+  const stubClient = {
+    models: {
+      list: async () => {
+        throw new Error("offline");
+      },
+    },
+  };
+  const f = fixture({ deps: { createApiClient: () => stubClient } });
+  await f.handler(f.event("/ai 加聊天api"));
+  await f.handler(f.event("myapi2"));
+  await f.handler(f.event("https://api2.example.com/v1"));
+  await f.handler(f.event("FAKE-CHAT-KEY-2"));
+  const prompt = f.sends.map((m) => m.message).join("\n");
+  assert.match(prompt, /模型列表没拉到/);
+  await f.handler(f.event("typed-model-x"));
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
+  const added = (saved.customProviders || []).find((p) => p.name === "myapi2");
+  assert.ok(added, "应保存新提供方");
+  assert.equal(added.model, "typed-model-x");
+});
+
+test("0.2.3 删api 删自定义提供方：config 条目真删，默认指向一并清掉", async () => {
+  const custom = { name: "codeseed", baseURL: "https://cs.example/v1", apiKey: "k2", model: "cs-model", dailyLimit: 0 };
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "mock-model", baseURL: "https://offline.invalid/v1", apiKey: "x", dailyLimit: 0 },
+        { ...custom },
+      ],
+      customProviders: [{ ...custom }],
+      defaultProvider: "codeseed",
+    },
+  });
+  await f.handler(f.event("/ai 删api"));
+  const list = f.sends.map((m) => m.message).join("\n");
+  assert.match(list, /codeseed/);
+  await f.handler(f.event("2"));
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
+  assert.ok(!(saved.customProviders || []).some((p) => p.name === "codeseed"), "条目应被删掉");
+  assert.equal(saved.defaultProvider, "");
+  const all = f.sends.map((m) => m.message).join("\n");
+  assert.match(all, /已删除提供方「codeseed」/);
+});
+
+test("0.2.3 删api 删内置 default：落盘 envProviderDeleted 删除标记", async () => {
+  const custom = { name: "codeseed", baseURL: "https://cs.example/v1", apiKey: "k2", model: "cs-model", dailyLimit: 0 };
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "mock-model", baseURL: "https://offline.invalid/v1", apiKey: "x", dailyLimit: 0 },
+        { ...custom },
+      ],
+      customProviders: [{ ...custom }],
+    },
+  });
+  await f.handler(f.event("/ai 删api"));
+  await f.handler(f.event("1"));
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
+  assert.equal(saved.envProviderDeleted, true);
+  const all = f.sends.map((m) => m.message).join("\n");
+  assert.match(all, /已删除内置提供方「default」/);
+});
+
+test("0.2.3 删api 拦截：只剩一个提供方时删不掉", async () => {
+  const f = fixture();
+  await f.handler(f.event("/ai 删api"));
+  await f.handler(f.event("1"));
+  const all = f.sends.map((m) => m.message).join("\n");
+  assert.match(all, /只剩这一个提供方/);
+  assert.ok(!all.includes("已删除"), "不许真删");
+});
+
+test("0.2.3 删api 拦截：最后一个启用的聊天提供方删不掉（另一个被禁用时）", async () => {
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "mock-model", baseURL: "https://offline.invalid/v1", apiKey: "x", dailyLimit: 0 },
+        { name: "codeseed", model: "cs-model", baseURL: "https://cs.example/v1", apiKey: "k2", dailyLimit: 0, disabled: true },
+      ],
+      customProviders: [{ name: "codeseed", baseURL: "https://cs.example/v1", apiKey: "k2", model: "cs-model" }],
+    },
+  });
+  await f.handler(f.event("/ai 删api"));
+  await f.handler(f.event("1"));
+  const all = f.sends.map((m) => m.message).join("\n");
+  assert.match(all, /最后一个启用的聊天提供方/);
+  assert.ok(!all.includes("已删除"), "不许真删");
 });

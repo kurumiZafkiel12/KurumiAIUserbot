@@ -19,7 +19,7 @@ for (const cmd of [
 "/ai 开启记录", "/ai 换搜索key", "/ai 破甲", "/ai 改名", "/ai 设人设",
 // 0.2.1 新增/合并入口
 "/ai 模型", "/ai 黑名单", "/ai 限速列表", "/ai 词列表", "/ai 删屏蔽", "/ai 屏蔽列表",
-"/ai 切换api", "/ai 加api", "/ai 清空",
+"/ai 切换api", "/ai 加api", "/ai 清空", "/ai 删api",
 ]) {
 assert.ok(OWNER_HELP_TEXT.includes(cmd), `缺命令 ${cmd}`);
 }

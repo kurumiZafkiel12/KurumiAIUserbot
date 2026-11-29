@@ -7,6 +7,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { Api} from "telegram";
 import {
+DEFAULT_PROVIDER,
 parseTrigger,
 parseOwnerCommand,
 parseMentionOwnerCommand,
@@ -125,8 +126,9 @@ export const OWNER_HELP_TEXT = `可用命令：
 /ai 限额（再回 <序号>）
 /ai 换key（再回 <序号> 选目标——各 API、TTS、搜索都在一个列表里，再发新 key 全文；改完立即生效，不用重启）
 /ai 切换api（再回 <序号>：按当前状态启用/禁用，不用记是禁用还是启用）
-/ai 加api（先回 <序号> 选类型：聊天/生图/识图，之后按提示分步发名字、baseURL、key、模型名；也可用下面的专用命令）
-/ai 加聊天api（发命令后按提示分步发名字、baseURL、key、模型名；也可一条发全四个参数）
+/ai 删api（再回 <序号>：彻底删除一个提供方；内置 default 也能删，删后不再出现；最后一个启用的聊天提供方删不掉）
+/ai 加api（先回 <序号> 选类型：聊天/生图/识图，之后按提示分步发名字、baseURL、key，再从模型列表里回序号挑模型；也可用下面的专用命令）
+/ai 加聊天api（发命令后按提示分步发名字、baseURL、key，再从模型列表里挑模型；也可一条发全四个参数，最后一个就是模型名）
 /ai 加生图api（分步添加同上；只用于生图，不参与聊天）
 /ai 加识图api（分步添加识图专用 API：名字、baseURL、key，再从它的模型列表里挑识图模型；不参与聊天）
 
@@ -953,13 +955,14 @@ if (vision) entry.vision = true;
 return saveAndReload({ customProviders: [...(config.customProviders || []), entry] });
 }
 
-/** 加 API 分步流程里、等用户发第 step 段时的提示语（step：1 名字 2 baseURL 3 key 4 模型名）。 */
+/** 加 API 分步流程里、等用户发第 step 段时的提示语（step：1 名字 2 baseURL 3 key；
+ * 第 4 步是拉模型列表回序号挑，由 presentAddModelList 负责，不走这里）。 */
 function addApiPrompt(step, image, name, vision) {
 const what = image? "生图 API": vision? "识图 API": "聊天 API";
 if (step === 1) return `开始添加${what}，分四步。先发名字（60 秒内直接发，不要带空格）。`;
 if (step === 2) return `名字：${name}。接着发 baseURL（如 https://api.example.com/v1），60 秒内有效。`;
 if (step === 3) return "地址收到。接着发 key 全文，60 秒内有效。（只用于保存，不会回显）";
-return "key 已收到。最后发模型名，60 秒内有效。（不知道模型名就先随便填一个，加上后用 /ai 换模型 从列表里回序号挑）";
+return "key 已收到。最后从模型列表里回序号挑一个模型，60 秒内有效。";
 }
 
 /** 加 API 命令入口：参数给全（4 段）就一步保存；给不全就按已给的段数起分步 pending。 */
@@ -980,6 +983,10 @@ if (parts[1]) entry.baseURL = parts[1];
 if (parts[2]) entry[keyProp] = parts[2];
 if (entry.step === 2 && providerNameTaken(entry.name)) {
 return reply(msg, `提供方名字「${entry.name}」已经有了，换个名字再加。`);
+}
+if (entry.step === 4) {
+// 名字/baseURL/key 都在命令里给全了（只差模型）：直接拉列表让号主挑。
+return presentAddModelList(msg, chatId, senderId, entry);
 }
 pending.set(chatId, senderId, entry);
 return reply(msg, addApiPrompt(entry.step, image, entry.name));
@@ -1014,10 +1021,12 @@ return reply(msg, `${head}\n但实测没通过：${probe.error}。现在发图�
 }
 
 /**
- * 加识图api 第四步的模型列表：拿刚收到的 baseURL+key 拉这个 API 的全部模型，
- * 列出来回序号挑（识图模型打标记）；拉不到就退回「直接发模型名全文」。
+ * 加 API 第四步的模型列表（v0.2.3 起聊天/生图/识图三种统一）：拿刚收到的
+ * baseURL+key 拉这个 API 的全部模型，列出来回序号挑（识图模型打标记）；
+ * 拉不到就退回「直接发模型名全文」。此前只有识图走列表挑，聊天/生图要手打
+ * 模型名——号主明令去掉手打这一步（2026-11-29）。
  */
-async function presentVisionModelList(msg, chatId, senderId, entry) {
+async function presentAddModelList(msg, chatId, senderId, entry) {
 const keyProp = "api" + "Key";
 let ids = [];
 try {
@@ -1027,16 +1036,23 @@ ids = ((list && list.data) || []).map((m) => m && m.id).filter(Boolean);
 } catch {
 ids = [];
 }
+const what = entry.image ? "生图" : entry.vision ? "识图" : "聊天";
 if (ids.length === 0) {
 pending.set(chatId, senderId, { ...entry, step: 4, models: null });
-return reply(msg, `key 已收到。「${entry.name}」的模型列表没拉到（接口可能不支持查询），直接发识图模型名全文（60 秒内有效），发完会实测一次。`);
+return reply(msg, `key 已收到。「${entry.name}」的模型列表没拉到（接口可能不支持查询），直接发${what}模型名全文（60 秒内有效）${entry.vision ? "，发完会实测一次" : ""}。`);
 }
 pending.set(chatId, senderId, { ...entry, step: 4, models: ids });
+if (entry.vision) {
 const lines = ids.map((id, i) => `${i + 1}. ${id}${looksVisionCapable(id) ? "（可识图）" : ""}`);
 const anyVision = ids.some((id) => looksVisionCapable(id));
 const tail = anyVision ? "（带「可识图」的是按名字猜的，选完会拿测试图实测一次）" : "提醒：这个 API 的模型里没一个像能识图的（多半不支持），选了也会在实测那步失败。";
 const footer = `${ids.length > 50 ? `（共 ${ids.length} 个；也可以直接发模型名全文）` : "（也可以直接发模型名全文）"}\n${tail}`;
 await replyModelList(msg, `key 已收到。「${entry.name}」可用模型，给它挑哪个识图模型？回数字选（60 秒内有效）：`, lines, footer);
+return;
+}
+const lines = ids.map((id, i) => `${i + 1}. ${id}`);
+const footer = `（共 ${ids.length} 个；也可以直接发模型名全文）`;
+await replyModelList(msg, `key 已收到。「${entry.name}」可用模型，给它挑哪个${what}模型？回数字选（60 秒内有效）：`, lines, footer);
 return;
 }
 
@@ -1061,7 +1077,7 @@ return reply(msg, `提供方名字「${entry.name}」已经有了，换个名字
 }
 if (entry.step === 4) {
 // 名字/baseURL/key 都在命令里给全了（只差模型）：直接拉列表让号主挑。
-return presentVisionModelList(msg, chatId, senderId, entry);
+return presentAddModelList(msg, chatId, senderId, entry);
 }
 pending.set(chatId, senderId, entry);
 return reply(msg, addApiPrompt(entry.step, false, entry.name, true));
@@ -1175,12 +1191,9 @@ if (timer) clearTimeout(timer);
         const apiKeyValue = text.trim();
         if (!apiKeyValue) return reply(msg, "key 是空的，这次没加上。重新发命令再试。");
         const next = { ...entry, step: 4, [keyProp]: apiKeyValue };
-        if (entry.vision) {
-          // 识图专用：第四步不是手打模型名，而是拉这个 API 的模型列表来挑。
-          return presentVisionModelList(msg, chatId, senderId, next);
-        }
-        pending.set(chatId, senderId, next);
-        return reply(msg, addApiPrompt(4, entry.image, entry.name));
+        // 第四步（v0.2.3 起三种 API 统一）：不再手打模型名——拉这个 API 的模型
+        // 列表来挑（同 /ai 换模型 的挑法）；列表拉不到才退回发模型名全文。
+        return presentAddModelList(msg, chatId, senderId, next);
       }
       if (entry.vision) {
         // 识图专用第四步：数字从列表里选、或直接发模型名全文；收尾（实测+落盘）在 finishVisionApiAdd。
@@ -1196,7 +1209,15 @@ if (timer) clearTimeout(timer);
         const client = createApiClient(entry.baseURL, entry[keyProp]);
         return finishVisionApiAdd(msg, { name: entry.name, baseURL: entry.baseURL, apiKeyValue: entry[keyProp], model, client });
       }
-      const model = text.trim();
+      // 聊天/生图第四步：数字从列表里选、或直接发模型名全文（列表没拉到时）。
+      let model = null;
+      const picked = /^\d+$/.test(text) ? Number.parseInt(text, 10) : null;
+      if (entry.models && picked !== null) {
+        model = picked >= 1 && picked <= entry.models.length ? entry.models[picked - 1] : null;
+        if (!model) return reply(msg, "编号超出范围，这次没加上。重新发命令再试。");
+      } else {
+        model = text.trim();
+      }
       if (!model) return reply(msg, "模型名是空的，这次没加上。重新发命令再试。");
       if (providerNameTaken(entry.name)) return reply(msg, `提供方名字「${entry.name}」在添加途中被占用了，这次没加上。`);
       if (!saveNewProvider({ name: entry.name, baseURL: entry.baseURL, apiKeyValue: entry[keyProp], model, image: entry.image })) {
@@ -1291,6 +1312,51 @@ if (timer) clearTimeout(timer);
       else sensitiveKeywordsSet.delete(item.value);
       persistSensitive();
       return reply(msg, `已删除屏蔽${item.type}「${item.value}」，已生效。`);
+    }
+
+    // ---- 删api（0.2.3：提供方彻底删除。自定义的删 config 条目；内置 default 没有
+    // 条目可删，落盘 envProviderDeleted 删除标记，重建池时跳过、列表里不再出现） ----
+    if (entry.kind === "删api") {
+      const item = pickFrom(entry.items);
+      if (!item) return reply(msg, "编号超出范围，请重新发 /ai 删api。");
+      const target = pool.getByName(item.name);
+      if (!target) return reply(msg, `提供方「${item.name}」已经不在了，不用删。`);
+      // 兜底一：只剩一个提供方时不能删——删完池子为空，机器人重启都起不来。
+      if (pool.entries.length <= 1) {
+        return reply(msg, "只剩这一个提供方了，删了机器人就没有任何提供方可用。先用 /ai 加api 加一个新的再删。");
+      }
+      // 兜底二：最后一个启用的聊天提供方删不掉（同 /ai 切换api 禁用时的拦截口径）。
+      if (!target.image && !target.vision && !target.disabled && pool.enabledCount() <= 1) {
+        return reply(msg, `不能删「${target.name}」：它是最后一个启用的聊天提供方，删了就没得用了。先启用或添加另一个再删。`);
+      }
+      const patch = {};
+      const isCustom = (config.customProviders || []).some((p) => p && p.name === target.name);
+      if (isCustom) {
+        patch.customProviders = (config.customProviders || []).filter((p) => p && p.name !== target.name);
+      } else if (target.name === DEFAULT_PROVIDER) {
+        patch.envProviderDeleted = true;
+      } else {
+        return reply(msg, `提供方「${target.name}」不在配置里，删不掉。`);
+      }
+      // 顺手清掉它的覆盖项、识图池条目与默认指向，免得留下悬空引用。
+      if (config.providerOverrides && config.providerOverrides[target.name]) {
+        const ov = { ...config.providerOverrides };
+        delete ov[target.name];
+        patch.providerOverrides = ov;
+      }
+      if (config.visionPool && config.visionPool[target.name]) {
+        const vp = cloneVisionPool();
+        delete vp[target.name];
+        patch.visionPool = vp;
+      }
+      if (config.defaultProvider === target.name) patch.defaultProvider = "";
+      if (!saveAndReload(patch)) return reply(msg, "保存失败，请看日志。");
+      return reply(
+        msg,
+        isCustom
+          ? `已删除提供方「${target.name}」，已生效。`
+          : `已删除内置提供方「${target.name}」，已生效，重启也不会回来。（想恢复：删掉 config.json 里的 envProviderDeleted 字段再重启）`,
+      );
     }
 
     // ---- 识图：识图权重两步（选条目 -> 发新权重） ----
@@ -1896,6 +1962,25 @@ if (timer) clearTimeout(timer);
     if (cmd === "切换api") {
       // 启用/禁用合一（0.2.1）：按当前状态切换，不用记该发禁用还是启用。旧两条保留。
       return startSelect(msg, chatId, senderId, "切换api");
+    }
+
+    if (cmd === "删api") {
+      // 彻底删除（0.2.3）：列出全部提供方回序号删；拦截在执行步（最后一个启用的聊天提供方删不掉）。
+      const items = pool.entries.map((e) => ({ name: e.name }));
+      if (items.length === 0) return reply(msg, "现在没有任何提供方。");
+      return startListPending(
+        msg,
+        chatId,
+        senderId,
+        { kind: "删api", step: 1, items },
+        "删哪个提供方？（60 秒内单独回一个数字；删了不能恢复，要用得重新加）",
+        items.map((it, i) => {
+          const e = pool.getByName(it.name);
+          const kindText = e.image ? "生图" : e.vision ? "识图" : "聊天";
+          const isCustom = (config.customProviders || []).some((p) => p && p.name === it.name);
+          return `${i + 1}. ${it.name}（${kindText}｜模型 ${e.model}${e.disabled ? "｜已禁用" : ""}${isCustom ? "" : "｜内置"}）`;
+        }),
+      );
     }
 
     if (cmd === "换模型" || cmd === "限额" || cmd === "禁用api" || cmd === "启用api") {

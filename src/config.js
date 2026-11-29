@@ -127,7 +127,11 @@ export function loadConfig() {
   };
 
   const customProviders = Array.isArray(json.customProviders) ? json.customProviders : [];
-  const providers = [envProvider, ...customProviders];
+  // 内置 default 的删除标记（v0.2.3）：.env 提供方没有 config 条目可删，/ai 删api
+  // 删它时落盘 envProviderDeleted=true，重建提供方池时整个跳过——列表里不再出现，
+  // 重启也不会回来。要恢复只能手动删掉 config.json 里这个字段。
+  const envProviderDeleted = json.envProviderDeleted === true;
+  const providers = envProviderDeleted ? [...customProviders] : [envProvider, ...customProviders];
 
   // 每日限额：config.json 的 dailyLimits 可覆盖单个提供方的上限。
   const dailyLimits = json.dailyLimits && typeof json.dailyLimits === "object" ? json.dailyLimits : {};
@@ -195,6 +199,7 @@ export function loadConfig() {
     customProviders,
     providerOverrides,
     dailyLimits,
+    envProviderDeleted,
 
     // ---- v0.6.0 起的字段 ----
     // 破甲：只存本地 config.json（gitignore，永不进仓库），注入优先级 破甲 > 人设 > 默认风格。

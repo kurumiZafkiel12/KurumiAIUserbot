@@ -195,3 +195,16 @@ test("群记录默认全开（v0.9.18）：recordAllGroups 缺省 true、显式 
   assert.equal(off.recordAllGroups, false);
   assert.deepEqual(off.recordMutedGroups, ["-1001", "-1002"]);
 });
+
+test("envProviderDeleted=true：跳过 .env 提供方，只剩 customProviders（v0.2.3 删内置 default 的标记）", () => {
+  writeJson({
+    envProviderDeleted: true,
+    customProviders: [{ name: "c1", baseURL: "https://c1.example/v1", apiKey: "k", model: "m1" }],
+  });
+  const cfg = loadConfig();
+  assert.equal(cfg.envProviderDeleted, true);
+  assert.deepEqual(
+    cfg.providers.map((p) => p.name),
+    ["c1"],
+  );
+});
