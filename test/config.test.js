@@ -217,3 +217,17 @@ test("生效用户名：getMe 与 .env 不一致时以 getMe 为准（v0.2.4）"
   assert.equal(resolveEffectiveUsername(undefined, "env_name"), "env_name");
   assert.equal(resolveEffectiveUsername("", ""), "");
 });
+
+test("thinkingEffort：合法档位透传并盖到每个提供方，非法/缺省归 off（v0.2.5）", () => {
+  writeJson({ thinkingEffort: "high" });
+  let cfg = loadConfig();
+  assert.equal(cfg.thinkingEffort, "high");
+  assert.ok(cfg.providers.every((p) => p.reasoningEffort === "high"));
+  writeJson({ thinkingEffort: "extreme" });
+  cfg = loadConfig();
+  assert.equal(cfg.thinkingEffort, "off");
+  assert.ok(cfg.providers.every((p) => p.reasoningEffort === "off"));
+  writeJson({});
+  cfg = loadConfig();
+  assert.equal(cfg.thinkingEffort, "off");
+});

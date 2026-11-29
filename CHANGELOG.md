@@ -1,5 +1,9 @@
 # 更新日志
 
+## v0.2.5
+- 新增号主命令 /ai 思考：调整思考强度。不带参列出四档（关 / 低 / 中 / 高，当前档标注）回序号选；带参数（关/低/中/高 或 off/low/medium/high）直接设。档位落盘 config.json 的 thinkingEffort，全局生效：聊天、工具调用链（toolchat）与识图调用都跟随同一档位（生图接口没有这个参数，不涉及）。非关档位时调用 OpenAI 兼容接口带 reasoning_effort=low/medium/high，「关」不带这个参数（也是默认，与旧行为一致）。
+- reasoning_effort 兜底：有些站/模型不认这个参数会回 400——遇到明确的参数类报错（报错点名 reasoning_effort，或 400 且属未知/不支持参数类措辞）时，自动去掉该参数重试一次并记一条日志，不让用户直接吃错误；站方直接忽略该参数的情况本来就不报错，不用处理。判定函数 isParamRejection，聊天与工具链共用。
+
 ## v0.2.4
 - 用户名自动读取（号主定版：改名不想再去 VPS 改配置）：启动登录成功后，生效用户名以 getMe 拿到的账号实时用户名为准——提及触发、带提及的号主命令、记事本过滤等所有用处都认它，配置重载时也保持；.env 的 MY_USERNAME 降为兜底，只在账号没设用户名或实时信息取不到时才用。日志在登录成功后多打一行「生效用户名：@…（来源：账号实时信息 / .env 兜底）」便于核对；此前那句「MY_USERNAME 与实际不一致、请改成实际用户名」的警告已删除（不再需要人工同步）。判定逻辑抽成 resolveEffectiveUsername 并补了单元测试（getMe 与 .env 不一致时以 getMe 为准）。README 与 .env.example 同步：MY_USERNAME 改为非必填。
 - 账单余额补第三种格式 Sub2API：这类站点前两种接口都回前端 HTML 或 404（实测 voidstrap：/dashboard/billing/* 与 /user/balance 全灭），只有 GET /v1/usage（带 key）回 JSON。查询顺序排在 OpenAI 风格与 DeepSeek 风格之后：base 已带 /v1 时拼 /usage、不带时拼 /v1/usage，不会拼出 /v1/v1/usage；解析 remaining + unit 显示余额，isValid=false 或 status 非 active 按查不到处理。解析函数 formatSub2apiBalance 附单元测试。

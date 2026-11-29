@@ -1680,3 +1680,28 @@ test("0.2.3 删api 拦截：最后一个启用的聊天提供方删不掉（另�
   assert.match(all, /最后一个启用的聊天提供方/);
   assert.ok(!all.includes("已删除"), "不许真删");
 });
+
+test("0.2.5 思考：不带参列出四档并标注当前， 回序号落盘新档位", async () => {
+  const f = fixture();
+  await f.handler(f.event("/ai 思考"));
+  const list = f.sends.map((m) => m.message).join("\n");
+  assert.match(list, /当前思考强度：「关」/);
+  assert.match(list, /1\. 关（当前）/);
+  assert.match(list, /4\. 高/);
+  await f.handler(f.event("4"));
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
+  assert.equal(saved.thinkingEffort, "high");
+  const all = f.sends.map((m) => m.message).join("\n");
+  assert.match(all, /已把思考强度设为「高」/);
+});
+
+test("0.2.5 思考：带参直接设；不认的档位回提示不落盘", async () => {
+  const f = fixture();
+  await f.handler(f.event("/ai 思考 低"));
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpRoot, "config.json"), "utf-8"));
+  assert.equal(saved.thinkingEffort, "low");
+  const f2 = fixture();
+  await f2.handler(f2.event("/ai 思考 超高"));
+  const all2 = f2.sends.map((m) => m.message).join("\n");
+  assert.match(all2, /不认这个档位/);
+});

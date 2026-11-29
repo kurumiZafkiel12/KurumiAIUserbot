@@ -291,3 +291,73 @@ test("0.1.5 displayModelName：剥渠道前缀只留本体名", () => {
   assert.equal(displayModelName(""), "");
   assert.equal(displayModelName(null), "");
 });
+
+test("0.2.5 chat 思考强度：档位非 off 时带 reasoning_effort，off 时不带", async () => {
+  const pool = new ProviderPool(
+    [
+      { name: "hi", baseURL: "https://a.example/v1", model: "m-hi", weight: 1, reasoningEffort: "high" },
+      { name: "off", baseURL: "https://b.example/v1", model: "m-off", weight: 1 },
+    ],
+    silentLogger,
+  );
+  const hi = pool.getByName("hi");
+  assert.equal(hi.reasoningEffort, "high");
+  let seenHi = null;
+  hi.client = {
+    chat: {
+      completions: {
+        create: async (params) => {
+          seenHi = params;
+          return streamOf([{ choices: [{ delta: { content: "答" } }] }]);
+        },
+      },
+    },
+  };
+  await pool.chat(hi, [{ role: "user", content: "hi" }], null, null);
+  assert.equal(seenHi.reasoning_effort, "high");
+  const off = pool.getByName("off");
+  assert.equal(off.reasoningEffort, "off");
+  let seenOff = null;
+  off.client = {
+    chat: {
+      completions: {
+        create: async (params) => {
+          seenOff = params;
+          return streamOf([{ choices: [{ delta: { content: "答" } }] }]);
+        },
+      },
+    },
+  };
+  await pool.chat(off, [{ role: "user", content: "hi" }], null, null);
+  assert.equal("reasoning_effort" in seenOff, false);
+});
+
+test("0.2.5 chat 接口明确不认 reasoning_effort 时去掉参数重试，不把 400 抛给用户", async () => {
+  const pool = new ProviderPool(
+    [{ name: "a", baseURL: "https://a.example/v1", model: "m-a", weight: 1, reasoningEffort: "low" }],
+    silentLogger,
+  );
+  const entry = pool.getByName("a");
+  let calls = 0;
+  let lastParams = null;
+  entry.client = {
+    chat: {
+      completions: {
+        create: async (params) => {
+          calls += 1;
+          lastParams = params;
+          if (params.reasoning_effort) {
+            const err = new Error("Unknown parameter: 'reasoning_effort'");
+            err.status = 400;
+            throw err;
+          }
+          return streamOf([{ choices: [{ delta: { content: "答" } }] }]);
+        },
+      },
+    },
+  };
+  const text = await pool.chat(entry, [{ role: "user", content: "hi" }], null, null);
+  assert.equal(text, "答");
+  assert.equal("reasoning_effort" in lastParams, false);
+  assert.ok(calls >= 2, "应至少重试一次");
+});

@@ -7,6 +7,7 @@ import {
   CHAT_MAX_OUTPUT_TOKENS,
   PROVIDER_FIRST_BYTE_TIMEOUT_MS,
   PROVIDER_TOTAL_TIMEOUT_MS,
+  isParamRejection,
 } from "./providers.js";
 
 const MAX_TOOL_ROUNDS = 4;
@@ -31,17 +32,23 @@ export async function chatWithTools(entry, messages, ctx, onUsage) {
     totalUsage.total_tokens += u.total_tokens || 0;
   };
 
+  // reasoning_effort 被某家接口明确拒绝后，本次调用的后续轮次也不再带它（v0.2.5）。
+  let effortDropped = false;
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
     const lastRound = round === MAX_TOOL_ROUNDS;
     // 输出上限与超时和 pool.chat 同一套（0.2.0）：工具管线此前没有 max_tokens，
     // 「数到一万」这类护栏在这条主路径上是缺位的；接口不认 max_tokens 时去掉重试一次。
-    const attempt = async (withCap) => {
+    // 思考强度跟随全局档位（v0.2.5）：非 off 时带 reasoning_effort，不认时去掉重试。
+    const attempt = async (withCap, withEffort = true) => {
       const params = { model: entry.model, messages: convo };
       if (!lastRound) {
         params.tools = TOOL_SCHEMAS;
         params.tool_choice = "auto";
       }
       if (withCap) params.max_tokens = CHAT_MAX_OUTPUT_TOKENS;
+      if (withEffort && !effortDropped && entry.reasoningEffort !== "off") {
+        params.reasoning_effort = entry.reasoningEffort;
+      }
       return entry.client.chat.completions.create(params, {
         timeout: PROVIDER_FIRST_BYTE_TIMEOUT_MS,
         signal: AbortSignal.timeout(PROVIDER_TOTAL_TIMEOUT_MS),
@@ -53,7 +60,20 @@ export async function chatWithTools(entry, messages, ctx, onUsage) {
     } catch (err) {
       // 第一轮就因 tools 参数报错：多半是这家接口不支持工具调用，回退普通聊天。
       if (round === 0 && /tool/i.test((err && err.message) || "")) return null;
-      if (/max_tokens|max_completion_tokens/i.test((err && err.message) || "")) {
+      // 接口明确不认 reasoning_effort：去掉重试一次并记日志，不让用户直接吃 400。
+      if (!effortDropped && entry.reasoningEffort !== "off" && isParamRejection(err, "reasoning_effort")) {
+        effortDropped = true;
+        if (ctx && ctx.logger) ctx.logger.warn(`提供方 ${entry.name} 不认 reasoning_effort，已去掉该参数重试`);
+        try {
+          res = await attempt(true, false);
+        } catch (err2) {
+          if (/max_tokens|max_completion_tokens/i.test((err2 && err2.message) || "")) {
+            res = await attempt(false, false);
+          } else {
+            throw err2;
+          }
+        }
+      } else if (/max_tokens|max_completion_tokens/i.test((err && err.message) || "")) {
         res = await attempt(false);
       } else {
         throw err;

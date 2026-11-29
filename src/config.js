@@ -152,6 +152,11 @@ export function loadConfig() {
     else if (p.dailyLimit === undefined) p.dailyLimit = 0;
   }
 
+  // 思考强度（v0.2.5）：config.json 的 thinkingEffort 是全局档位，盖到每个提供方
+  // 定义上，调用接口时按档位带 reasoning_effort；"off"（默认）= 不带，与旧行为一致。
+  const thinkingEffort = ["low", "medium", "high"].includes(json.thinkingEffort) ? json.thinkingEffort : "off";
+  for (const p of providers) p.reasoningEffort = thinkingEffort;
+
   // 提供方覆盖：config.json 的 providerOverrides 按名字合并到对应提供方定义上
   // （含 .env 的 default）。号主用 /ai 换key、/ai 换模型、/ai 禁用api 等命令写这个字段，在线生效。
   const providerOverrides =
@@ -207,6 +212,8 @@ export function loadConfig() {
     sensitiveKeywords: stringArray(json.sensitiveKeywords),
     // 默认提供方（/ai 换模型 设）：提问都用它，空 = 用名为 default 的。
     defaultProvider: typeof json.defaultProvider === "string" ? json.defaultProvider.trim() : "",
+    // 思考强度档位（/ai 思考 设）："off" | "low" | "medium" | "high"。
+    thinkingEffort,
     // 以下三项是「原始值」回显，供号主命令在现有值基础上改写后整体落盘：
     customProviders,
     providerOverrides,

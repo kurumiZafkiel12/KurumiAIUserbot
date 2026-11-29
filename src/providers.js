@@ -39,6 +39,18 @@ function providerRequestOptions() {
 }
 
 /**
+ * 这次报错是不是「接口不认某个参数」的明确参数类报错（v0.2.5，reasoning_effort 兜底用）：
+ * 报错点名了该参数，或 400 且措辞是 unknown/unsupported/unrecognized/invalid + parameter 类。
+ * 命中才允许去掉该参数重试一次；其它错误照常抛，不拿重试掩盖真问题。
+ */
+export function isParamRejection(err, paramName) {
+  const msg = (err && err.message) || "";
+  if (new RegExp(paramName, "i").test(msg)) return true;
+  const status = err && (err.status || err.statusCode);
+  return status === 400 && /unknown|unsupported|unrecognized|invalid/i.test(msg) && /parameter|argument|field/i.test(msg);
+}
+
+/**
  * 临时 API 客户端：加识图api 时提供方还没存进池子，先拿 baseURL+key 造一个
  * 查它的模型列表、拿测试图实测。构造方式与池内条目一致。
  */
@@ -73,6 +85,8 @@ export class ProviderPool {
         baseURL: def.baseURL,
         image: def.image === true, // 生图提供方（/ai 加生图api）：不进聊天池，只用来生图
         vision: def.vision === true, // 识图专用提供方（/ai 加识图api）：不进聊天池，只用来识图
+        // 思考强度档位（/ai 思考，全局）：off = 不带 reasoning_effort 参数（loadConfig 盖到每个定义上）
+        reasoningEffort: ["low", "medium", "high"].includes(def.reasoningEffort) ? def.reasoningEffort : "off",
         disabled: def.disabled === true, // 被号主禁用（/ai 禁用api）：不参与挑选
         weight: Number.isFinite(def.weight) && def.weight > 0 ? def.weight : 1,
         client: new OpenAI({ [keyProp]: def[keyProp] || "not-needed", baseURL: def.baseURL }),
@@ -226,9 +240,11 @@ export class ProviderPool {
    * @returns {Promise<string>} 完整回复文本
    */
   async chat(entry, messages, onToken, onUsage) {
-    const attempt = async (withUsageOption, withCap = true) => {
+    const attempt = async (withUsageOption, withCap = true, withEffort = true) => {
       const params = { model: entry.model, messages, stream: true };
       if (withCap) params.max_tokens = CHAT_MAX_OUTPUT_TOKENS;
+      // 思考强度（v0.2.5）：档位非 off 才带 reasoning_effort；接口不认时下面有去掉重试的兜底。
+      if (withEffort && entry.reasoningEffort !== "off") params.reasoning_effort = entry.reasoningEffort;
       if (withUsageOption) params.stream_options = { include_usage: true };
       const stream = await entry.client.chat.completions.create(params, providerRequestOptions());
       let full = "";
@@ -268,8 +284,22 @@ export class ProviderPool {
       try {
         return await attempt(false);
       } catch (err2) {
+        if (err2 && err2.producedPartial) throw err2;
+        // 接口明确不认 reasoning_effort（参数类报错）：去掉它重试一次并记日志，
+        // 不让用户直接吃 400（v0.2.5 兜底；站方忽略该参数的情况本来就不会报错）。
+        if (entry.reasoningEffort !== "off" && isParamRejection(err2, "reasoning_effort")) {
+          this.logger.warn(`提供方 ${entry.name} 不认 reasoning_effort，已去掉该参数重试`);
+          try {
+            return await attempt(false, true, false);
+          } catch (err3) {
+            if (err3 && !err3.producedPartial && /max_tokens|max_completion_tokens/i.test(err3.message || "")) {
+              return attempt(false, false, false);
+            }
+            throw err3;
+          }
+        }
         // 仍失败且像是接口不认 max_tokens：去掉输出上限再试一次（同样只限没吐过字）。
-        if (err2 && !err2.producedPartial && /max_tokens|max_completion_tokens/i.test(err2.message || "")) {
+        if (/max_tokens|max_completion_tokens/i.test(err2.message || "")) {
           return attempt(false, false);
         }
         throw err2;
@@ -283,16 +313,22 @@ export class ProviderPool {
    * @returns {Promise<string>} 回复文本；usage 经 onUsage 回调带出（接口给的话）
    */
   async visionChat(entry, model, messages, onUsage) {
+    const withEffort = entry.reasoningEffort !== "off";
+    const params = { model, messages, stream: false, max_tokens: CHAT_MAX_OUTPUT_TOKENS };
+    if (withEffort) params.reasoning_effort = entry.reasoningEffort;
     let res;
     try {
-      res = await entry.client.chat.completions.create(
-        { model, messages, stream: false, max_tokens: CHAT_MAX_OUTPUT_TOKENS },
-        providerRequestOptions(),
-      );
+      res = await entry.client.chat.completions.create(params, providerRequestOptions());
     } catch (err) {
-      // 接口不认 max_tokens 时去掉上限重试一次（同 chat 的理由）。
-      if (!/max_tokens|max_completion_tokens/i.test((err && err.message) || "")) throw err;
-      res = await entry.client.chat.completions.create({ model, messages, stream: false }, providerRequestOptions());
+      // 接口不认 max_tokens 或 reasoning_effort 时，去掉被拒的参数重试一次（同 chat 的理由）。
+      const dropCap = /max_tokens|max_completion_tokens/i.test((err && err.message) || "");
+      const dropEffort = withEffort && isParamRejection(err, "reasoning_effort");
+      if (!dropCap && !dropEffort) throw err;
+      if (dropEffort) this.logger.warn(`提供方 ${entry.name} 不认 reasoning_effort，已去掉该参数重试`);
+      const retry = { model, messages, stream: false };
+      if (!dropCap) retry.max_tokens = CHAT_MAX_OUTPUT_TOKENS;
+      if (withEffort && !dropEffort) retry.reasoning_effort = entry.reasoningEffort;
+      res = await entry.client.chat.completions.create(retry, providerRequestOptions());
     }
     const text = (res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content) || "";
     if (!String(text).trim()) throw new Error("识图模型返回了空内容");

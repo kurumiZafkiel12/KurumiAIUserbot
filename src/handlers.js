@@ -123,6 +123,7 @@ export const OWNER_HELP_TEXT = `可用命令：
 /ai 查看api
 /ai 查看模型 <API名字>
 /ai 换模型（回序号选 API，再回序号从它的全部模型里挑，不用记模型名；聊天 API 挑完即默认用它，生图 API 只换生图模型）
+/ai 思考（显示当前思考强度；带参数 关/低/中/高 直接设，或回序号从列表里选；调用接口时带 reasoning_effort，关则不带）
 /ai 限额（再回 <序号>）
 /ai 换key（再回 <序号> 选目标——各 API、TTS、搜索都在一个列表里，再发新 key 全文；改完立即生效，不用重启）
 /ai 切换api（再回 <序号>：按当前状态启用/禁用，不用记是禁用还是启用）
@@ -618,6 +619,23 @@ return false;
 }
 doReload();
 return true;
+}
+
+/** 思考强度档位（v0.2.5）：key 落盘 config.thinkingEffort，label 是号主看到的中文名。 */
+const THINKING_LEVELS = [
+{ key: "off", label: "关" },
+{ key: "low", label: "低" },
+{ key: "medium", label: "中" },
+{ key: "high", label: "高" },
+];
+function thinkingLabel(key) {
+const found = THINKING_LEVELS.find((l) => l.key === key);
+return found ? found.label : "关";
+}
+async function applyThinkingEffort(msg, key) {
+if (!saveAndReload({ thinkingEffort: key })) return reply(msg, "保存失败，请看日志。");
+if (key === "off") return reply(msg, "已把思考强度设为「关」，已生效。（调用接口时不带 reasoning_effort 参数）");
+return reply(msg, `已把思考强度设为「${thinkingLabel(key)}」，已生效。（调用接口时带 reasoning_effort=${key}；个别接口不认这个参数时会自动去掉重试，不会报错给你）`);
 }
 
 /**
@@ -1314,6 +1332,13 @@ if (timer) clearTimeout(timer);
       return reply(msg, `已删除屏蔽${item.type}「${item.value}」，已生效。`);
     }
 
+    // ---- 思考强度（0.2.5）：列表回序号选档 ----
+    if (entry.kind === "思考") {
+      const item = pickFrom(entry.items);
+      if (!item) return reply(msg, "编号超出范围，请重新发 /ai 思考。");
+      return applyThinkingEffort(msg, item.key);
+    }
+
     // ---- 删api（0.2.3：提供方彻底删除。自定义的删 config 条目；内置 default 没有
     // 条目可删，落盘 envProviderDeleted 删除标记，重建池时跳过、列表里不再出现） ----
     if (entry.kind === "删api") {
@@ -1722,6 +1747,26 @@ if (timer) clearTimeout(timer);
       const name = config.defaultProvider || "default";
       const entry = name ? pool.getByName(name) : null;
       return reply(msg, entry ? `当前默认提供方：${entry.name}（模型 ${entry.model}）` : `当前默认提供方：${name || "default"}`);
+    }
+
+    if (cmd === "思考") {
+      // 思考强度（0.2.5）：带参直接设；不带参列出四档回序号选（当前档标注）。
+      const arg = (rest[0] || "").trim().toLowerCase();
+      const byArg = { 关: "off", 低: "low", 中: "medium", 高: "high", off: "off", low: "low", medium: "medium", high: "high" };
+      if (arg) {
+        if (byArg[arg]) return applyThinkingEffort(msg, byArg[arg]);
+        return reply(msg, `不认这个档位：「${rest[0]}」。可选：关 / 低 / 中 / 高；或发 /ai 思考 从列表里选。`);
+      }
+      const cur = config.thinkingEffort || "off";
+      const items = THINKING_LEVELS.map((l) => ({ key: l.key }));
+      return startListPending(
+        msg,
+        chatId,
+        senderId,
+        { kind: "思考", step: 1, items },
+        `当前思考强度：「${thinkingLabel(cur)}」。换成哪档？（60 秒内单独回一个数字）`,
+        THINKING_LEVELS.map((l, i) => `${i + 1}. ${l.label}${l.key === cur ? "（当前）" : ""}`),
+      );
     }
 
     if (cmd === "开启用户名") {
