@@ -433,3 +433,20 @@ assert.match(out, /已经生成/);
 assert.equal(toolGate("帮我生成一张东方明珠的夜景照片"), true);
 assert.equal(toolGate("生产一张东方明珠的实景照"), true);
 });
+
+test("v0.2.9 extractTextToolCalls / stripTextToolCalls：识别并剥离 Claude/Kiro 的 <invoke> XML 泄漏", () => {
+  // 真实截图原样：<invoke/> + <parameter name="tool_name">generate_image</parameter> + </invoke>
+  const kiroLeak = `<invoke/>
+<parameter name="tool_name">generate_image</parameter>
+<parameter name="prompt">《为美好的世界》角色惠惠，偏写实动漫风格</parameter>
+</invoke>`;
+  const calls1 = extractTextToolCalls(kiroLeak);
+  assert.deepEqual(calls1, [{ name: "generate_image", args: { prompt: "《为美好的世界》角色惠惠，偏写实动漫风格" } }]);
+  assert.equal(stripTextToolCalls(kiroLeak), "");
+
+  // 标准 Anthropic XML：<function_calls><invoke name="..."><parameter name="...">
+  const stdXml = `好的马上画\n<function_calls><invoke name="generate_image"><parameter name="prompt">惠惠</parameter></invoke></function_calls>`;
+  const calls2 = extractTextToolCalls(stdXml);
+  assert.deepEqual(calls2, [{ name: "generate_image", args: { prompt: "惠惠" } }]);
+  assert.equal(stripTextToolCalls(stdXml), "好的马上画");
+});

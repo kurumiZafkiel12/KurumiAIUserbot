@@ -3294,6 +3294,11 @@ if (timer) clearTimeout(timer);
             entry,
             messages,
             (partial) => {
+              // 流式阶段一旦出现文本工具调用标记（DeepSeek <tool_call> 或 Claude/Kiro <invoke>），
+              // 暂停往占位消息刷原文，等完整输出后交由下面的抢救流程执行工具并重答，避免原始 XML 闪屏。
+              if (/<(?:tool_call|invoke|antml:invoke|function_calls|antml:function_calls|parameter)\b/i.test(partial)) {
+                return;
+              }
               const t = Date.now();
               if (t - lastEditAt >= EDIT_INTERVAL_MS && partial.trim()) {
                 lastEditAt = t;
@@ -3354,7 +3359,7 @@ if (timer) clearTimeout(timer);
               ...messages,
               {
                 role: "user",
-                content: `【工具执行结果】\n${resultLines.join("\n")}\n请根据以上结果直接回答我最初的问题，不要再输出 <tool_call> 标记或 JSON。`,
+                content: `【工具执行结果】\n${resultLines.join("\n")}\n请根据以上结果直接回答我最初的问题，不要再输出 <tool_call>、<invoke>、<parameter> 等工具调用标记或 JSON。`,
               },
             ],
             () => {},

@@ -1274,16 +1274,22 @@ return GATE_WORDS.some((w) => q.includes(w.toLowerCase()));
 }
 
 /**
- * 从模型文本里提取被写成纯文本的工具调用：<tool_call>{"name": "...", "arguments": {...}}</tool_call>。
- * 有的提供方不走原生 function call、把调用写成这种标记文本（DeepSeek 系常见），管线要能识别并真执行，
- * 不能把标记原样发给用户。arguments 是对象或 JSON 字符串都认；解析不了的块跳过。
+ * 从模型文本里提取被写成纯文本的工具调用：
+ * 1) DeepSeek 系 JSON 标记：`<tool_call>{"name": "...", "arguments": {...}}</tool_call>`；
+ * 2) Claude / Kiro 反代系 XML 标记：
+ *    - `<invoke name="generate_image"><parameter name="prompt">...</parameter></invoke>`
+ *    - `<invoke/><parameter name="tool_name">generate_image</parameter><parameter name="prompt">...</parameter></invoke>`
+ *    - 可选外包 `<function_calls>` 或 `antml:` 前缀。
+ * 管线识别出来后真执行并重答，绝不把标记原样发给用户；解析不了的块跳过。
  */
 export function extractTextToolCalls(text) {
   const calls = [];
   const s = String(text || "");
-  const re = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g;
+
+  // 1) <tool_call>{...}</tool_call>
+  const jsonRe = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g;
   let m;
-  while ((m = re.exec(s)) !== null) {
+  while ((m = jsonRe.exec(s)) !== null) {
     try {
       const obj = JSON.parse(m[1]);
       if (!obj || typeof obj.name !== "string") continue;
@@ -1300,13 +1306,49 @@ export function extractTextToolCalls(text) {
       // 不是合法 JSON 的块忽略。
     }
   }
+
+  // 2) <(antml:)?invoke ...> ... </(antml:)?invoke>（含 <invoke/> 自闭合头 + </invoke> 尾的畸形输出）
+  const invokeRe = /<(?:antml:)?invoke(?:\s+([^>]*?))?\s*\/?>([\s\S]*?)<\/(?:antml:)?invoke>/gi;
+  while ((m = invokeRe.exec(s)) !== null) {
+    const attrs = m[1] || "";
+    const body = m[2] || "";
+    const nameAttr = attrs.match(/\bname\s*=\s*["']([^"']+)["']/i);
+    let toolName = nameAttr ? nameAttr[1].trim() : "";
+    const args = {};
+    const paramRe = /<(?:antml:)?parameter\s+[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/(?:antml:)?parameter>/gi;
+    let pm;
+    while ((pm = paramRe.exec(body)) !== null) {
+      const pName = pm[1].trim();
+      const rawVal = pm[2].trim();
+      if (!pName) continue;
+      if ((pName === "tool_name" || pName === "name") && !toolName) {
+        toolName = rawVal;
+        continue;
+      }
+      let val = rawVal;
+      if (/^(\{[\s\S]*\}|\[[\s\S]*\]|true|false|-?\d+(?:\.\d+)?)$/.test(rawVal)) {
+        try {
+          val = JSON.parse(rawVal);
+        } catch {
+          val = rawVal;
+        }
+      }
+      args[pName] = val;
+    }
+    if (toolName) calls.push({ name: toolName, args });
+  }
+
   return calls;
 }
 
-/** 剥掉文本里的 <tool_call>...</tool_call> 块（抢救失败时的兜底，绝不能把标记发给用户）。 */
+/** 剥掉文本里的 <tool_call> / <invoke> / <function_calls> / <parameter> 块（抢救失败时的兜底，绝不能把标记发给用户）。 */
 export function stripTextToolCalls(text) {
   return String(text || "")
-    .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "")
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/<(?:antml:)?function_calls>[\s\S]*?<\/(?:antml:)?function_calls>/gi, "")
+    .replace(/<(?:antml:)?invoke(?:\s[^>]*)?\/?>[\s\S]*?<\/(?:antml:)?invoke>/gi, "")
+    .replace(/<\/?(?:antml:)?(?:function_calls|invoke|parameter)(?:\s[^>]*)?\/?>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 

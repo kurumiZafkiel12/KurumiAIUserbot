@@ -1842,3 +1842,41 @@ test("交互完善：自然语言重画、pending 取消、输错命令提示与
   const lastSys = f.modelCalls.at(-1)?.messages?.[0]?.content || "";
   assert.ok(lastSys.includes("明天下午三点开会"), "普通文字回复应把被回复原文注入系统上下文");
 });
+
+test("v0.2.9 Claude/Kiro 吐出 <invoke/> XML 文本工具调用：真执行生图并重答，不把 XML 发给用户", async () => {
+  const imgPrompts = [];
+  const fakePng = Buffer.alloc(1200, 5).toString("base64");
+  const kiroXml = `<invoke/>\n<parameter name="tool_name">generate_image</parameter>\n<parameter name="prompt">惠惠，偏写实的动漫风格，阿克塞尔镇傍晚街道</parameter>\n</invoke>\n@:`;
+  let callCount = 0;
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "claude-sonnet-5-5", baseURL: "https://offline.invalid/v1", apiKey: "K", dailyLimit: 0 },
+        { name: "img1", model: "mock-img", baseURL: "https://img.invalid/v1", apiKey: "K", dailyLimit: 0, image: true },
+      ],
+    },
+    model: (params) => {
+      callCount += 1;
+      const text = callCount === 1 ? kiroXml : "画好啦，这次换成了偏写实的傍晚街道场景。";
+      if (!params.stream) return { choices: [{ message: { content: text } }] };
+      return (async function* () {
+        yield { choices: [{ delta: { content: text } }] };
+      })();
+    },
+    deps: {
+      fetchImpl: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        imgPrompts.push(body.prompt);
+        return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: fakePng }] }) };
+      },
+    },
+  });
+
+  await f.handler(f.event("偏写实，要有场景（动漫里的）"));
+  assert.equal(f.files.length, 1, "抢救逻辑应真正执行 generate_image 并发出图片");
+  assert.match(imgPrompts[0], /惠惠.*阿克塞尔镇/);
+  const allVisible = [...f.sends.map((m) => m.message), ...f.edits.map((e) => e.text)].join("\n");
+  assert.ok(!allVisible.includes("<invoke"), "绝不能把 <invoke XML 标记发给用户");
+  assert.ok(!allVisible.includes("<parameter"), "绝不能把 <parameter XML 标记发给用户");
+  assert.ok(allVisible.includes("画好啦"), "重答后的自然语言回复应正常发出");
+});
