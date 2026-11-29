@@ -920,7 +920,9 @@ test("0.1.5 识图与生图的模型标注在占位上：识图占位带模型�
   });
   await f.handler(f.event("看看这张图，描述一下并按照描述生成图片", { photo: true }));
   const editTexts = f.edits.map((e) => e.text);
-  assert.ok(editTexts.includes("（思考中...）-vision-x"), "识图开始时占位应标上剥前缀后的识图模型");
+  assert.ok(f.sends.some((m) => m.message === "（识图中...）"), "识图占位应是「识图中」而不是「思考中」");
+  assert.ok(editTexts.includes("（识图中...）-vision-x"), "识图开始时占位应标上剥前缀后的识图模型");
+  assert.ok(!editTexts.includes("（思考中...）-vision-x"), "识图不许再借用思考占位");
   assert.ok(f.sends.some((m) => m.message === "（生图中...）-img-a"), "生图占位应标上剥前缀后的生图模型");
   const all = [...f.sends.map((m) => m.message), ...editTexts].join("\n");
   assert.ok(!all.includes("（识图模型：") && !all.includes("（生图模型："), "标注不许进回复内容或图片说明");
@@ -1704,4 +1706,18 @@ test("0.2.5 思考：带参直接设；不认的档位回提示不落盘", async
   await f2.handler(f2.event("/ai 思考 超高"));
   const all2 = f2.sends.map((m) => m.message).join("\n");
   assert.match(all2, /不认这个档位/);
+});
+
+test("0.2.6 纯识图问答：占位是「（识图中...）-模型名」，全程不出现思考中", async () => {
+  const f = fixture({
+    config: { visionPool: { default: [{ model: "vision-mock", weight: 1 }] } },
+    model: () => ({ choices: [{ message: { content: "图里是一个动漫角色" } }] }),
+  });
+  await f.handler(f.event("这个角色是谁", { photo: true }));
+  assert.ok(f.sends.some((m) => m.message === "（识图中...）"), "识图初始占位应是识图中");
+  const editTexts = f.edits.map((e) => e.text);
+  assert.ok(editTexts.includes("（识图中...）-vision-mock"), "识图开始后占位应标识图模型");
+  const all = [...f.sends.map((m) => m.message), ...editTexts].join("\n");
+  assert.ok(!all.includes("思考中"), "识图全程不许出现思考中占位");
+  assert.ok(all.includes("图里是一个动漫角色"), "识图答案应正常发出");
 });

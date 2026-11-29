@@ -74,6 +74,8 @@ const CODE_WARN_LIMIT = 3; // 代码关键词命中第几次时自动拉黑
 
 /** 占位消息文案（纯文字，不带任何表情，用户定版格式）。 */
 export const PLACEHOLDER_TEXT = "（思考中...）";
+/** 识图占位文案（v0.2.6）：识图不是聊天思考，占位要写「识图中」，别再借用思考占位。 */
+export const VISION_PLACEHOLDER_TEXT = "（识图中...）";
 
 /**
 * 号主帮助：代码写死的固定文本（不走模型），内容与 handleOwnerCommand 的真实分支逐条对齐。
@@ -2657,7 +2659,7 @@ if (timer) clearTimeout(timer);
         continue;
       }
       // 识图模型标注在占位上（号主定版）：每次真开始调一个模型就回调一次，
-      // 调用方把占位改成「（思考中...）-模型名」；失败换下一个时随之更新。
+      // 调用方把占位改成「（识图中...）-模型名」；失败换下一个时随之更新。
       if (onPick) {
         try {
           onPick(pick.model);
@@ -2716,12 +2718,12 @@ if (timer) clearTimeout(timer);
       return;
     }
 
-    const placeholder = await sendPlaceholder(msg, chatId);
+    const placeholder = await sendPlaceholder(msg, chatId, VISION_PLACEHOLDER_TEXT);
     if (!placeholder) return;
 
     const res = await queryVisionAnswer(msg, chatId, senderId, speakerName, photoMsg, question, speakerUsername, (model) => {
       const tag = displayModelName(model);
-      if (tag) editPlaceholderText(msg.peerId, placeholder.id, `${PLACEHOLDER_TEXT}-${tag}`).catch(() => {});
+      if (tag) editPlaceholderText(msg.peerId, placeholder.id, `${VISION_PLACEHOLDER_TEXT}-${tag}`).catch(() => {});
     });
     if (res.error) {
       await editVisionFailure(msg, placeholder, res.error);
@@ -2748,7 +2750,7 @@ if (timer) clearTimeout(timer);
    */
   async function handleVisionThenGen(msg, chatId, senderId, speakerName, parsed, photoMsg, speakerUsername) {
     if (isCoolingDown(senderId)) return;
-    const placeholder = await sendPlaceholder(msg, chatId);
+    const placeholder = await sendPlaceholder(msg, chatId, VISION_PLACEHOLDER_TEXT);
     if (!placeholder) return;
     const res = await queryVisionAnswer(
       msg,
@@ -2760,7 +2762,7 @@ if (timer) clearTimeout(timer);
       speakerUsername,
       (model) => {
         const tag = displayModelName(model);
-        if (tag) editPlaceholderText(msg.peerId, placeholder.id, `${PLACEHOLDER_TEXT}-${tag}`).catch(() => {});
+        if (tag) editPlaceholderText(msg.peerId, placeholder.id, `${VISION_PLACEHOLDER_TEXT}-${tag}`).catch(() => {});
       },
     );
     if (res.error) {
