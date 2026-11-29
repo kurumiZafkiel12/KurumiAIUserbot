@@ -292,7 +292,7 @@ test("0.1.5 displayModelName：剥渠道前缀只留本体名", () => {
   assert.equal(displayModelName(null), "");
 });
 
-test("0.2.5 chat 思考强度：档位非 off 时带 reasoning_effort，off 时不带", async () => {
+test("0.2.8 chat 思考强度：非 off 带对应档位，off 时显式带 reasoning_effort=none 关闭模型默认思考", async () => {
   const pool = new ProviderPool(
     [
       { name: "hi", baseURL: "https://a.example/v1", model: "m-hi", weight: 1, reasoningEffort: "high" },
@@ -329,7 +329,38 @@ test("0.2.5 chat 思考强度：档位非 off 时带 reasoning_effort，off 时�
     },
   };
   await pool.chat(off, [{ role: "user", content: "hi" }], null, null);
-  assert.equal("reasoning_effort" in seenOff, false);
+  assert.equal(seenOff.reasoning_effort, "none");
+});
+
+test("0.2.8 off 档发 reasoning_effort=none 被接口拒绝时自动去掉重试并记住，下次不再多吃 400", async () => {
+  const pool = new ProviderPool(
+    [{ name: "legacy", baseURL: "https://a.example/v1", model: "m-legacy", weight: 1, reasoningEffort: "off" }],
+    silentLogger,
+  );
+  const entry = pool.getByName("legacy");
+  const seenEfforts = [];
+  entry.client = {
+    chat: {
+      completions: {
+        create: async (params) => {
+          seenEfforts.push(params.reasoning_effort ?? null);
+          if (params.reasoning_effort === "none") {
+            const err = new Error("Invalid value 'none' for reasoning_effort");
+            err.status = 400;
+            throw err;
+          }
+          return streamOf([{ choices: [{ delta: { content: "答" } }] }]);
+        },
+      },
+    },
+  };
+  const text1 = await pool.chat(entry, [{ role: "user", content: "hi" }], null, null);
+  assert.equal(text1, "答");
+  assert.equal(entry._rejectsNoneEffort, true, "被拒后应记住 _rejectsNoneEffort");
+  seenEfforts.length = 0;
+  const text2 = await pool.chat(entry, [{ role: "user", content: "hi2" }], null, null);
+  assert.equal(text2, "答");
+  assert.deepEqual(seenEfforts, [null], "第二次调用应直接不带 reasoning_effort，不再多吃 400");
 });
 
 test("0.2.5 chat 接口明确不认 reasoning_effort 时去掉参数重试，不把 400 抛给用户", async () => {

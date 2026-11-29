@@ -8,6 +8,7 @@ import {
   PROVIDER_FIRST_BYTE_TIMEOUT_MS,
   PROVIDER_TOTAL_TIMEOUT_MS,
   isParamRejection,
+  reasoningEffortValue,
 } from "./providers.js";
 
 const MAX_TOOL_ROUNDS = 4;
@@ -46,8 +47,9 @@ export async function chatWithTools(entry, messages, ctx, onUsage) {
         params.tool_choice = "auto";
       }
       if (withCap) params.max_tokens = CHAT_MAX_OUTPUT_TOKENS;
-      if (withEffort && !effortDropped && entry.reasoningEffort !== "off") {
-        params.reasoning_effort = entry.reasoningEffort;
+      const effort = withEffort && !effortDropped ? reasoningEffortValue(entry) : null;
+      if (effort) {
+        params.reasoning_effort = effort;
       }
       return entry.client.chat.completions.create(params, {
         timeout: PROVIDER_FIRST_BYTE_TIMEOUT_MS,
@@ -60,10 +62,12 @@ export async function chatWithTools(entry, messages, ctx, onUsage) {
     } catch (err) {
       // 第一轮就因 tools 参数报错：多半是这家接口不支持工具调用，回退普通聊天。
       if (round === 0 && /tool/i.test((err && err.message) || "")) return null;
-      // 接口明确不认 reasoning_effort：去掉重试一次并记日志，不让用户直接吃 400。
-      if (!effortDropped && entry.reasoningEffort !== "off" && isParamRejection(err, "reasoning_effort")) {
+      // 接口明确不认 reasoning_effort（含不认 "none"）：去掉重试一次并记日志，不让用户直接吃 400。
+      const curEffort = reasoningEffortValue(entry);
+      if (!effortDropped && curEffort && isParamRejection(err, "reasoning_effort")) {
         effortDropped = true;
-        if (ctx && ctx.logger) ctx.logger.warn(`提供方 ${entry.name} 不认 reasoning_effort，已去掉该参数重试`);
+        if (entry.reasoningEffort === "off") entry._rejectsNoneEffort = true;
+        if (ctx && ctx.logger) ctx.logger.warn(`提供方 ${entry.name} 不认 reasoning_effort=${curEffort}，已去掉该参数重试`);
         try {
           res = await attempt(true, false);
         } catch (err2) {
