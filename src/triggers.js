@@ -123,3 +123,41 @@ export function isHelpQuery(text) {
   const normalized = text.trim().replace(/\s+/g, " ").toLowerCase();
   return HELP_QUERIES.has(normalized);
 }
+
+/**
+ * 两步选择（pending）中途取消判定：发「取消 / 退出 / 算了 / cancel / exit」可立即终止，
+ * 不必干等 60 秒超时。等纯数字选项时发「0」也算取消；但像「限额」第二步 `0 = 不限` 时
+ * 调用方应传 `allowZero = false`。
+ */
+export function isPendingCancelText(text, allowZero = true) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return false;
+  if (allowZero && t === "0") return true;
+  return /^(取消|退出|算了|不用了|cancel|exit|quit)$/.test(t);
+}
+
+/**
+ * 号主输错 `/ai <命令>` 时推荐最接近的真实命令（最多 limit 条）。
+ * 用前缀/子串命中 + 字符集合重合度打分，纯函数可单测。
+ */
+export function suggestOwnerCommands(input, knownCommands, limit = 3) {
+  const raw = String(input || "").trim().split(/\s+/)[0].toLowerCase();
+  if (!raw || !Array.isArray(knownCommands) || knownCommands.length === 0) return [];
+  const rawChars = new Set(raw);
+  const scored = [];
+  for (const cmd of knownCommands) {
+    const c = String(cmd || "").toLowerCase();
+    if (!c) continue;
+    let score = 0;
+    if (c.includes(raw) || raw.includes(c)) score += 3;
+    let common = 0;
+    for (const ch of rawChars) {
+      if (c.includes(ch)) common++;
+    }
+    const union = new Set([...rawChars, ...c]).size || 1;
+    score += (common / union) * 2;
+    if (score >= 0.8) scored.push({ cmd, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.cmd.length - b.cmd.length);
+  return scored.slice(0, limit).map((x) => x.cmd);
+}

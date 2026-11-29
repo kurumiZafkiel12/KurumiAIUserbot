@@ -1721,3 +1721,129 @@ test("0.2.6 纯识图问答：占位是「（识图中...）-模型名」，全�
   assert.ok(!all.includes("思考中"), "识图全程不许出现思考中占位");
   assert.ok(all.includes("图里是一个动漫角色"), "识图答案应正常发出");
 });
+
+test("回复机器人刚生成的图片说「我要的是校服狂三」：融合原提示词改图，不误走识图", async () => {
+  const imgPrompts = [];
+  const fakePng = Buffer.alloc(1200, 7).toString("base64");
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "mock-chat", baseURL: "https://offline.invalid/v1", apiKey: "K", dailyLimit: 0 },
+        { name: "img1", model: "mock-img", baseURL: "https://img.invalid/v1", apiKey: "K", dailyLimit: 0, image: true },
+      ],
+      visionPool: { default: [{ model: "broken-vision", weight: 1 }] },
+    },
+    model: (params) => {
+      const sys = params.messages?.[0]?.content || "";
+      if (sys.includes("生图提示词改写助手")) {
+        return { choices: [{ message: { content: "穿校服的时崎狂三照片，去掉AI味，真实的外貌" } }] };
+      }
+      if (!params.stream) return { choices: [{ message: { content: "好的，喜欢就好！" } }] };
+      return (async function* () {
+        yield { choices: [{ delta: { content: "好的，喜欢就好！" } }] };
+      })();
+    },
+    deps: {
+      fetchImpl: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        imgPrompts.push(body.prompt);
+        return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: fakePng }] }) };
+      },
+    },
+  });
+
+  // 第 1 轮：群里 @ 生成狂三照片
+  await f.handler(
+    f.event("@mybot 生成一张狂三的照片（去掉AI味，真实的外貌）", {
+      group: true,
+      chat: "-100888",
+      sender: "333",
+    }),
+  );
+  assert.equal(f.files.length, 1, "第 1 轮应发出一张生成图");
+  const firstSentMsgId = 502; // placeholder 501, sendFile 502
+
+  // 第 2 轮：回复刚生成的图说「我要的是校服狂三」
+  await f.handler(
+    f.event("我要的是校服狂三", {
+      group: true,
+      chat: "-100888",
+      sender: "333",
+      reply: { id: firstSentMsgId, out: true, photo: { id: 1 } },
+    }),
+  );
+  assert.equal(f.files.length, 2, "回复生成图提修改意见应再次生图，而不是走识图");
+  assert.match(imgPrompts[1], /校服.*狂三|狂三.*校服/, "第 2 次生图提示词应融合校服与狂三");
+  const allTexts = [...f.sends.map((m) => m.message), ...f.edits.map((e) => e.text)].join("\n");
+  assert.ok(!allTexts.includes("识图模型暂时都不可用"), "绝不能把生成的图当新照片送进识图报错");
+
+  // 第 3 轮：回复第 2 张生成图夸「好看！」→ 走普通聊天，不重画、不识图
+  const secondSentMsgId = 504;
+  await f.handler(
+    f.event("好看！", {
+      group: true,
+      chat: "-100888",
+      sender: "333",
+      reply: { id: secondSentMsgId, out: true, photo: { id: 2 } },
+    }),
+  );
+  assert.equal(f.files.length, 2, "夸奖回复不应触发第 3 次生图");
+  const chatSys = f.modelCalls.at(-1)?.messages?.[0]?.content || "";
+  assert.ok(chatSys.includes("刚刚生成的一张图片"), "夸奖回复时应注入刚生成图片的提示词上下文");
+});
+
+test("交互完善：/ai 画、/ai 重画、/ai 新对话、pending 取消与输错命令提示", async () => {
+  const imgPrompts = [];
+  const fakePng = Buffer.alloc(1200, 9).toString("base64");
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "mock-chat", baseURL: "https://offline.invalid/v1", apiKey: "K", dailyLimit: 0 },
+        { name: "img1", model: "mock-img", baseURL: "https://img.invalid/v1", apiKey: "K", dailyLimit: 0, image: true },
+      ],
+    },
+    deps: {
+      fetchImpl: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        imgPrompts.push(body.prompt);
+        return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: fakePng }] }) };
+      },
+    },
+  });
+
+  // 1) /ai 画 & /ai 重画
+  await f.handler(f.event("/ai 画 夕阳下的海边灯塔"));
+  assert.equal(f.files.length, 1);
+  assert.equal(imgPrompts[0], "夕阳下的海边灯塔");
+  await f.handler(f.event("/ai 重画"));
+  assert.equal(f.files.length, 2);
+  assert.equal(imgPrompts[1], "夕阳下的海边灯塔");
+
+  // 2) /ai 新对话清空当前用户上下文
+  f.store.push("111", "111", "user", "旧问题");
+  await f.handler(f.event("/ai 新对话"));
+  assert.equal(f.store.get("111", "111").length, 0);
+
+  // 3) pending 活跃时发「取消」立即终止
+  await f.handler(f.event("/ai 换模型"));
+  assert.ok(f.pending.peek("111", "111"), "发 /ai 换模型后应进入 pending");
+  await f.handler(f.event("取消"));
+  assert.equal(f.pending.peek("111", "111"), null, "发「取消」后应清空 pending");
+  assert.ok(f.sends.some((m) => m.message.includes("已取消当前操作")));
+
+  // 4) 输错命令给出相近命令推荐
+  await f.handler(f.event("/ai 看api"));
+  assert.ok(f.sends.some((m) => m.message.includes("/ai 查看api")));
+
+  // 5) 回复普通文字消息时把被回复原文注入上下文
+  await f.handler(
+    f.event("@mybot 这句话啥意思", {
+      group: true,
+      chat: "-100777",
+      sender: "333",
+      reply: { id: 9001, out: false, senderId: "444", message: "明天下午三点开会" },
+    }),
+  );
+  const lastSys = f.modelCalls.at(-1)?.messages?.[0]?.content || "";
+  assert.ok(lastSys.includes("明天下午三点开会"), "普通文字回复应把被回复原文注入系统上下文");
+});

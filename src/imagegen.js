@@ -221,3 +221,118 @@ export function parseImageGenResponse(data) {
   }
   return null;
 }
+
+/**
+ * 已生成图片记录表（纯内存 LRU）：按 `chatId:msgId` 记住机器人发出的每张生图对应的
+ * 提示词与原问题，同时按 `chatId:senderId` 记住该用户最近一次生图。
+ * 用于支持：
+ * 1) 回复机器人刚生成的图说「我要的是校服狂三」「换成夜景」→ 走改图/重画，不当新照片识图；
+ * 2) 直接说「重画」「再来一张」或发 `/ai 重画` → 复用上次提示词重新生成。
+ */
+export class GeneratedImageStore {
+  constructor(maxEntries = 200) {
+    this.maxEntries = maxEntries > 0 ? Math.floor(maxEntries) : 200;
+    /** @type {Map<string, {prompt: string, originalQuestion: string, model: string, senderId: string, createdAt: number}>} */
+    this.byMsg = new Map();
+    /** @type {Map<string, {msgId: string|null, prompt: string, originalQuestion: string, model: string, createdAt: number}>} */
+    this.lastByUser = new Map();
+  }
+
+  record(chatId, msgId, senderId, meta = {}) {
+    const prompt = String(meta.prompt || "").trim();
+    if (!prompt) return;
+    const now = Number.isFinite(meta.createdAt) ? meta.createdAt : Date.now();
+    const entry = {
+      prompt,
+      originalQuestion: String(meta.originalQuestion || "").trim(),
+      model: String(meta.model || "").trim(),
+      senderId: String(senderId || ""),
+      createdAt: now,
+    };
+    if (msgId !== undefined && msgId !== null && String(msgId) !== "") {
+      const k = `${chatId}:${msgId}`;
+      if (this.byMsg.has(k)) this.byMsg.delete(k);
+      this.byMsg.set(k, entry);
+      while (this.byMsg.size > this.maxEntries) {
+        const oldest = this.byMsg.keys().next().value;
+        this.byMsg.delete(oldest);
+      }
+    }
+    if (senderId !== undefined && senderId !== null && String(senderId) !== "") {
+      const uk = `${chatId}:${senderId}`;
+      if (this.lastByUser.has(uk)) this.lastByUser.delete(uk);
+      this.lastByUser.set(uk, { ...entry, msgId: msgId != null ? String(msgId) : null });
+      while (this.lastByUser.size > this.maxEntries) {
+        const oldest = this.lastByUser.keys().next().value;
+        this.lastByUser.delete(oldest);
+      }
+    }
+  }
+
+  getByMessage(chatId, msgId) {
+    if (msgId === undefined || msgId === null || String(msgId) === "") return null;
+    return this.byMsg.get(`${chatId}:${msgId}`) || null;
+  }
+
+  getLastForUser(chatId, senderId, maxAgeMs = 15 * 60_000, now = Date.now()) {
+    if (senderId === undefined || senderId === null || String(senderId) === "") return null;
+    const rec = this.lastByUser.get(`${chatId}:${senderId}`);
+    if (!rec) return null;
+    if (maxAgeMs > 0 && now - rec.createdAt > maxAgeMs) return null;
+    return rec;
+  }
+}
+
+/** 纯重画/再来一张指令（不含额外修改内容）。 */
+const REGEN_ONLY_RE =
+  /^(帮我|给我|请)?(重画|重新画|重新生成|再画一张|再来一张|再生成一张|换一张|重来|再出一张|重新出图|再画一次|重新来一张|重做一张)[吧呀啊呢！!。.~～]*$/;
+
+export function isImageRegenOnly(question) {
+  const q = String(question || "").trim();
+  if (!q) return false;
+  return REGEN_ONLY_RE.test(q);
+}
+
+/** 明确的识图/分析/问答意图（即使回复的是机器人生成的图，也应走识图而非改图）。 */
+const VISION_INTENT_RE =
+  /(这是谁|这是什么|图里有什么|画的是什么|描述一下|分析一下|识图|看看这张|上面写了|识别一下|提取文字|ocr|翻译一下|解读一下|数一下|有几个)/i;
+
+/** 纯夸奖/闲聊附和（回复生成图时应进普通聊天自然接话，不该重画也不该报错识图不可用）。 */
+const CHAT_ACK_RE =
+  /^(谢谢|感谢|多谢|不错|好看|很好|太棒了|绝了|喜欢|爱了|真好看|好美|好帅|哈哈+|嘻嘻|可以|牛|赞|厉害|666|ok|好的|收到|行|棒)[！!。.~～呀啊呢啦]*$/i;
+
+/** 改图/纠偏/补充画面要求的特征词。 */
+const REFINE_CUE_RE =
+  /(我要|想要|要的是|换成|改成|变成|换个|换一|改一下|改一|调整|去掉|不要|别要|加上|加个|增加|减少|多一点|少一点|不够|太暗|太亮|太假|重画|重新|再来|再画|校服|制服|泳装|礼服|和服|女仆|旗袍|汉服|西装|穿搭|衣服|服装|风格|画风|背景|场景|头发|发型|眼睛|表情|姿势|动作|角度|写实|动漫|二次元|油画|水彩|素描|赛博|光影|色调|白天|夜晚|黄昏|全身|半身|特写|近景|远景|竖图|横图|高清|细节|真实|质感|ai味)/i;
+
+export function isVisionIntentOnGeneratedImage(question) {
+  const q = String(question || "").trim();
+  if (!q) return false;
+  return VISION_INTENT_RE.test(q);
+}
+
+/**
+ * 当用户「回复机器人自己刚生成的图片」时，判断这句话是不是在提修改/重画要求。
+ * 例如：「我要的是校服狂三」「背景换成樱花树下」「去掉AI味」「重画」。
+ * 排除明确的识图提问（「描述一下」「这是谁」）与纯夸奖闲聊（「好看！」「谢谢」）。
+ */
+export function isImageRefinementRequest(question) {
+  const q = String(question || "").trim();
+  if (!q) return false;
+  if (isVisionIntentOnGeneratedImage(q)) return false;
+  if (CHAT_ACK_RE.test(q)) return false;
+  if (isImageRegenOnly(q) || isImageGenRequest(q) || isLooseImageGenRequest(q)) return true;
+  if (REFINE_CUE_RE.test(q)) return true;
+  // 短句非问句（如直接回「校服狂三」「穿白衬衫」「樱花背景」）：在回复生图的语境下视为直接纠偏。
+  if (q.length <= 24 && !/[？?吗呢么]$/.test(q)) return true;
+  return false;
+}
+
+/** 聊天模型不可用或融合失败时的规则兜底提示词拼接。 */
+export function buildMergedImagePrompt(basePrompt, modification) {
+  const base = String(basePrompt || "").trim();
+  const mod = String(modification || "").trim();
+  if (!base) return mod;
+  if (!mod) return base;
+  return `${base}；调整要求：${mod}`;
+}

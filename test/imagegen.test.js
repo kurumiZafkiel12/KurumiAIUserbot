@@ -2,7 +2,19 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isImageGenRequest, isLooseImageGenRequest, extractImagePrompt, isReferentialImagePrompt, buildImageGenRequest, parseImageGenResponse } from "../src/imagegen.js";
+import {
+  isImageGenRequest,
+  isLooseImageGenRequest,
+  extractImagePrompt,
+  isReferentialImagePrompt,
+  buildImageGenRequest,
+  parseImageGenResponse,
+  GeneratedImageStore,
+  isImageRegenOnly,
+  isImageRefinementRequest,
+  isVisionIntentOnGeneratedImage,
+  buildMergedImagePrompt,
+} from "../src/imagegen.js";
 
 const keyProp = "api" + "Key";
 
@@ -124,4 +136,44 @@ test("0.1.6 isLooseImageGenRequest：带图语境放宽，动词隔字接图像�
   assert.equal(isLooseImageGenRequest("生成这张图片的文字版"), false);
   assert.equal(isLooseImageGenRequest("生成这张图片的说明"), false);
   assert.equal(isLooseImageGenRequest(""), false);
+});
+
+test("GeneratedImageStore：按消息 ID 与用户记录生图并支持 LRU 与过期", () => {
+  const s = new GeneratedImageStore(2);
+  s.record("-100", 501, "111", { prompt: "狂三的照片", createdAt: 1000 });
+  s.record("-100", 502, "222", { prompt: "校服狂三", createdAt: 2000 });
+  assert.equal(s.getByMessage("-100", 501).prompt, "狂三的照片");
+  assert.equal(s.getLastForUser("-100", "111", 5000, 3000).prompt, "狂三的照片");
+  assert.equal(s.getLastForUser("-100", "111", 1000, 3000), null);
+  s.record("-100", 503, "333", { prompt: "樱花背景", createdAt: 3000 });
+  assert.equal(s.getByMessage("-100", 501), null);
+  assert.equal(s.getByMessage("-100", 503).prompt, "樱花背景");
+});
+
+test("isImageRegenOnly / isImageRefinementRequest：回复生成图时准确区分改图、重画、识图与夸奖", () => {
+  assert.equal(isImageRegenOnly("重画"), true);
+  assert.equal(isImageRegenOnly("再来一张吧"), true);
+  assert.equal(isImageRegenOnly("我要的是校服狂三"), false);
+
+  // 真实截图事故原话：回复机器人生成的狂三图说「我要的是校服狂三」
+  assert.equal(isImageRefinementRequest("我要的是校服狂三"), true);
+  assert.equal(isImageRefinementRequest("背景换成樱花树下"), true);
+  assert.equal(isImageRefinementRequest("去掉AI味，真实一点"), true);
+  assert.equal(isImageRefinementRequest("校服狂三"), true);
+  assert.equal(isImageRefinementRequest("重画"), true);
+
+  // 纯识图提问应走识图，不误判为改图
+  assert.equal(isImageRefinementRequest("这是谁"), false);
+  assert.equal(isImageRefinementRequest("描述一下这张图里的细节"), false);
+  assert.equal(isVisionIntentOnGeneratedImage("图里有什么"), true);
+
+  // 纯夸奖闲聊不应重画也不应走识图
+  assert.equal(isImageRefinementRequest("好看！"), false);
+  assert.equal(isImageRefinementRequest("谢谢"), false);
+  assert.equal(isVisionIntentOnGeneratedImage("好看！"), false);
+});
+
+test("buildMergedImagePrompt：兜底拼接原提示词与修改意见", () => {
+  assert.equal(buildMergedImagePrompt("狂三照片", "换成校服"), "狂三照片；调整要求：换成校服");
+  assert.equal(buildMergedImagePrompt("", "换成校服"), "换成校服");
 });

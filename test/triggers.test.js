@@ -8,6 +8,8 @@ import {
   parseMentionOwnerCommand,
   isReplyToSelf,
   isHelpQuery,
+  isPendingCancelText,
+  suggestOwnerCommands,
 } from "../src/triggers.js";
 
 const OPTS = { username: "mybot" };
@@ -190,4 +192,20 @@ test("提及大小写不敏感（TG 用户名不分大小写，v0.9.5）", () =>
 test("提及式号主命令：别人用户名前缀不误判（v0.9.5）", () => {
   assert.equal(parseMentionOwnerCommand("@mybot2 /ai 状态", "mybot"), null);
   assert.equal(parseMentionOwnerCommand("@mybot /ai 状态", "mybot"), "状态");
+});
+
+test("isPendingCancelText：识别取消口令并支持 allowZero 开关", () => {
+  assert.equal(isPendingCancelText("取消"), true);
+  assert.equal(isPendingCancelText("退出"), true);
+  assert.equal(isPendingCancelText("Cancel"), true);
+  assert.equal(isPendingCancelText("0", true), true);
+  assert.equal(isPendingCancelText("0", false), false);
+  assert.equal(isPendingCancelText("1", true), false);
+});
+
+test("suggestOwnerCommands：输错命令时给出相近命令推荐", () => {
+  const cmds = ["查看api", "切换api", "删api", "换模型", "状态", "帮助"];
+  const s = suggestOwnerCommands("看api", cmds, 3);
+  assert.ok(s.includes("查看api"));
+  assert.equal(suggestOwnerCommands("zzzzzz", cmds, 3).length, 0);
 });
