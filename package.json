@@ -12,7 +12,7 @@
   },
   "license": "MIT",
   "main": "src/index.js",
-  "name": "kurumiaiuserbot",
+  "name": "tg-selfagent",
   "scripts": {
     "login": "node src/login.js",
     "start": "node src/index.js",

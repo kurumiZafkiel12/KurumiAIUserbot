@@ -1,6 +1,8 @@
-# KurumiAIUserbot
+# tg-selfagent
 
-[![CI](https://github.com/kurumiZafkiel12/KurumiAIUserbot/actions/workflows/ci.yml/badge.svg)](https://github.com/kurumiZafkiel12/KurumiAIUserbot/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/kurumiZafkiel12/tg-selfagent/actions/workflows/ci.yml/badge.svg)](https://github.com/kurumiZafkiel12/tg-selfagent/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> 原名 `KurumiAIUserbot`，GitHub 旧仓库链接会自动重定向到本仓库。
 
 一个跑在 **Telegram 个人账号**（userbot，不是 Bot API 机器人）上的 AI 聊天机器人。
 
@@ -139,14 +141,14 @@ node -v
 
 ```bash
 cd /opt
-git clone https://github.com/kurumiZafkiel12/KurumiAIUserbot.git kurumiaiuserbot
-cd kurumiaiuserbot
+git clone https://github.com/kurumiZafkiel12/tg-selfagent.git tg-selfagent
+cd tg-selfagent
 npm install
 ```
 
-- `git clone` 是把代码下载到 `/opt/kurumiaiuserbot` 文件夹。
+- `git clone` 是把代码下载到 `/opt/tg-selfagent` 文件夹。
 - `npm install` 是按项目清单把依赖包装好，需要等 1～2 分钟；看到 `added xxx packages` 就是装完了。中间滚过一堆文字是正常的，只要最后没有红色的 `npm error` 就行。
-- 之后本教程所有命令都默认你在这个目录里（`/opt/kurumiaiuserbot`）。如果重连了 SSH，先 `cd /opt/kurumiaiuserbot` 回来再操作。
+- 之后本教程所有命令都默认你在这个目录里（`/opt/tg-selfagent`）。如果重连了 SSH，先 `cd /opt/tg-selfagent` 回来再操作。
 
 ## 第 3 步：填配置 .env
 
@@ -218,20 +220,20 @@ npm start
 systemd 是 Linux 自带的「托管服务」：让它开机自启、崩溃自动拉起、关掉你的 SSH 窗口也不受影响。新建服务文件：
 
 ```bash
-nano /etc/systemd/system/kurumiaiuserbot.service
+nano /etc/systemd/system/tg-selfagent.service
 ```
 
 把下面内容原样粘贴进去（nano 里粘贴一般是右键或 `Ctrl + Shift + V`），保存退出：
 
 ```ini
 [Unit]
-Description=kurumiaiuserbot
+Description=tg-selfagent
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/kurumiaiuserbot
+WorkingDirectory=/opt/tg-selfagent
 ExecStart=/usr/local/bin/node src/index.js
 Restart=on-failure
 RestartSec=5
@@ -241,23 +243,23 @@ MemoryMax=400M
 WantedBy=multi-user.target
 ```
 
-说明：`WorkingDirectory` 是项目目录，如果你没装在 `/opt/kurumiaiuserbot` 就改成你的实际路径；`node` 的路径如果不确定，用 `which node` 查，查出来是 `/usr/bin/node` 就把 ExecStart 里改成那个。
+说明：`WorkingDirectory` 是项目目录，如果你没装在 `/opt/tg-selfagent` 就改成你的实际路径；`node` 的路径如果不确定，用 `which node` 查，查出来是 `/usr/bin/node` 就把 ExecStart 里改成那个。
 
 然后依次执行：
 
 ```bash
 sudo systemctl daemon-reload            # 让 systemd 读到新服务
-sudo systemctl enable --now kurumiaiuserbot   # 设为开机自启，并立刻启动
-sudo systemctl status kurumiaiuserbot   # 看状态：显示 active (running) 就是在跑
+sudo systemctl enable --now tg-selfagent   # 设为开机自启，并立刻启动
+sudo systemctl status tg-selfagent   # 看状态：显示 active (running) 就是在跑
 ```
 
 以后日常运维记住这 4 条就够了：
 
 ```bash
-sudo systemctl restart kurumiaiuserbot  # 重启（改完 .env / config.json 后要重启才生效）
-sudo systemctl stop kurumiaiuserbot     # 停止
-sudo systemctl status kurumiaiuserbot   # 看状态
-journalctl -u kurumiaiuserbot -f        # 实时看日志（排错就看这个；Ctrl+C 退出看日志，不影响机器人运行）
+sudo systemctl restart tg-selfagent  # 重启（改完 .env / config.json 后要重启才生效）
+sudo systemctl stop tg-selfagent     # 停止
+sudo systemctl status tg-selfagent   # 看状态
+journalctl -u tg-selfagent -f        # 实时看日志（排错就看这个；Ctrl+C 退出看日志，不影响机器人运行）
 ```
 
 ## 升级到新版
@@ -265,14 +267,14 @@ journalctl -u kurumiaiuserbot -f        # 实时看日志（排错就看这个�
 出新版后照这 8 步升级，一条一条来。`.env`、`config.json`、`.ai-session` 和记事本等数据文件都不在 git 里，升级不会动它们，不用重填配置、不用重新登录。
 
 ```bash
-cd /opt/kurumiaiuserbot                 # 1. 进项目目录（你的安装目录可能不同，按实际改）
-sudo systemctl stop kurumiaiuserbot     # 2. 先停服务（还没装 systemd 的跳过，报错正常）
+cd /opt/tg-selfagent                 # 1. 进项目目录（你的安装目录可能不同，按实际改）
+sudo systemctl stop tg-selfagent     # 2. 先停服务（还没装 systemd 的跳过，报错正常）
 git stash                               # 3. 收起本地改动（没改动会回 No local changes，正常）
 git pull                                # 4. 拉新版（看到 Fast-forward 就是拉到了）
 grep '"version"' package.json           # 5. 验版本：打印的版本号对上目标版本才算数
 npm install                             # 6. 对齐依赖（锁文件换了新版时必须跑）
-sudo systemctl start kurumiaiuserbot    # 7. 启动服务（没装 systemd 的跳过，改手动 npm start）
-sudo systemctl status kurumiaiuserbot   # 8. 验收：active (running)，再看 journalctl 有「登录成功」
+sudo systemctl start tg-selfagent    # 7. 启动服务（没装 systemd 的跳过，改手动 npm start）
+sudo systemctl status tg-selfagent   # 8. 验收：active (running)，再看 journalctl 有「登录成功」
 ```
 
 第 3 步说明：`git pull` 若报 `Your local changes to package-lock.json would be overwritten`，是当初 `npm install` 在本地重写过锁文件，不是你的配置出问题——先 `git stash` 再 pull 就能过。stash 起来的是旧锁文件改动，不要再 `git stash pop` 拿回来。
@@ -284,8 +286,8 @@ sudo systemctl status kurumiaiuserbot   # 8. 验收：active (running)，再看 
 1. **新目录重新克隆一份代码，不要复制旧实例的目录**：
 
 ```bash
-git clone https://github.com/kurumiZafkiel12/KurumiAIUserbot.git /opt/kurumiaiuserbot2
-cd /opt/kurumiaiuserbot2
+git clone https://github.com/kurumiZafkiel12/tg-selfagent.git /opt/tg-selfagent2
+cd /opt/tg-selfagent2
 npm install --omit=dev
 ```
 
@@ -293,7 +295,7 @@ npm install --omit=dev
 
 2. 在新目录里建第二份 .env（`cp -n .env.example .env`，只跑一次），填**第二个号**的 `MY_USERNAME`、`OWNER_ID` 和接口 key；模型名可留空，启动时自动识别。接口 key 可以和第一个实例共用同一个。
 3. 在新目录里跑 `npm run login`，用第二个号的手机号登录（会话文件只存在新目录里）。
-4. 把第 6 步的 systemd unit 再建一份，改三处：服务名（如 `kurumiaiuserbot2`）、`WorkingDirectory`、`ExecStart` 的路径都指向新目录，然后 `sudo systemctl daemon-reload && sudo systemctl enable --now kurumiaiuserbot2`。
+4. 把第 6 步的 systemd unit 再建一份，改三处：服务名（如 `tg-selfagent2`）、`WorkingDirectory`、`ExecStart` 的路径都指向新目录，然后 `sudo systemctl daemon-reload && sudo systemctl enable --now tg-selfagent2`。
 5. 验收：用第二个号的号主账号私聊新机器人发 `/ai 状态`，回一整段状态即成功。
 
 注意：
@@ -484,7 +486,7 @@ npm install --omit=dev
 }
 ```
 
-改完 config.json 需要重启程序生效（`sudo systemctl restart kurumiaiuserbot`）。`config.json` 里包含密钥，项目已把它列入 `.gitignore`，不要手工提交。
+改完 config.json 需要重启程序生效（`sudo systemctl restart tg-selfagent`）。`config.json` 里包含密钥，项目已把它列入 `.gitignore`，不要手工提交。
 
 ## 费用大概多少
 
@@ -495,11 +497,11 @@ npm install --omit=dev
 
 ## 常见问题排错
 
-先记住一个通用方法：**机器人不对劲，先看日志**。日志在两个地方：运行窗口里滚动的输出，和项目目录 `logs/` 文件夹里按天存的文件（systemd 运行时用 `journalctl -u kurumiaiuserbot -f` 看）。所有报错都会写进日志，照着报错内容对下面的条目基本都能解决。
+先记住一个通用方法：**机器人不对劲，先看日志**。日志在两个地方：运行窗口里滚动的输出，和项目目录 `logs/` 文件夹里按天存的文件（systemd 运行时用 `journalctl -u tg-selfagent -f` 看）。所有报错都会写进日志，照着报错内容对下面的条目基本都能解决。
 
 ### 机器人完全不理人（先走这个自查清单）
 
-1. 进程还活着吗？`sudo systemctl status kurumiaiuserbot` 看是不是 `active (running)`；不是就 `sudo systemctl restart kurumiaiuserbot` 再看日志报什么。
+1. 进程还活着吗？`sudo systemctl status tg-selfagent` 看是不是 `active (running)`；不是就 `sudo systemctl restart tg-selfagent` 再看日志报什么。
 2. 触发方式对吗？群里必须 `@机器人用户名`，或**回复机器人发的消息**，两种方式之一才会触发，直接在群里说话它是不理的；私聊则不用触发方式，直接发消息就行（若私聊也不回，先查是不是开了「仅管理员可私聊」门禁或全局暂停）。
 3. 是不是在冷却中？普通用户两次提问至少间隔 5 秒（可配），太急了它不回。
 4. 号主命令没反应？先查 `.env` 里 `OWNER_ID` 填的是不是你**大号的数字 ID**（填成用户名或填了小号的 ID 都不行）。
@@ -549,7 +551,7 @@ client.addEventHandler(handler, new NewMessage({}));
 ### 命令相关的小问题
 
 - 输命令提示 `command not found`：多半是命令输错了，或者还没装对应的东西（比如没装 Node 就输 `node -v`）。对照教程检查拼写和步骤顺序。
-- `npm install` 报错：先确认在项目目录里（`pwd` 应显示 `/opt/kurumiaiuserbot`），且 `node -v` 是 20 以上；网络不通时多重试一次。
+- `npm install` 报错：先确认在项目目录里（`pwd` 应显示 `/opt/tg-selfagent`），且 `node -v` 是 20 以上；网络不通时多重试一次。
 - nano 里改完不会保存：记住 `Ctrl + O` 回车保存、`Ctrl + X` 退出；退出时它问 `Save modified buffer?` 就按 `Y` 再回车。
 
 ## 安全提醒
