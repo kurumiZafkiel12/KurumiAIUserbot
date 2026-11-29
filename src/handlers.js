@@ -106,9 +106,6 @@ export const OWNER_HELP_TEXT = `可用命令：
 /ai 日志
 /ai 账单（查看今日用量、Token 与余额；「用量」「用量报告」是它的别名）
 /ai 模型（看当前默认提供方与模型）
-/ai 新对话（清空你在当前会话的上下文；别名 重置 / new / reset）
-/ai 画 <描述>（强制生图，别名 生图 / imagine；回复我刚生成的图直接提修改要求如「我要的是校服狂三」会自动改图重画）
-/ai 重画（按上次生图提示词重新生成一张，别名 再画一张）
 
 【用户名】
 /ai 开启用户名
@@ -231,7 +228,7 @@ export const PUBLIC_HELP_TEXT = `使用帮助：
 - 回复我发出的任意一条消息提问，就能接着上文继续聊，不用再 @
 - 私聊：直接发消息就行，不用 @、不用加任何前缀
 - 问现在几点、今天几号，我按北京时间回答
-- 公开命令：@我 后发 /ai 帮助、/ai 账单、/ai 模型、/ai 人设、/ai 新对话（清空自己的当前上下文）、/ai 画 <描述>（直接生图）、/ai 重画（重新生成上一张）都可以直接用
+- 公开命令：@我 后发 /ai 帮助、/ai 账单、/ai 模型、/ai 人设 可以直接用（公开版，不走模型）
 - 回复我刚生成的图片，直接说修改意见（如「我要的是校服」「背景换成夜晚」或「重画」），会自动结合原描述改图重画，不会当成新照片识图
 - 还能直接让我：查天气、翻译、看热搜热榜、查汇率/币价/金价、算票房、查豆瓣电影、查百科、查 IP 归属、来一言/古诗、查图书、生成二维码、还原短网址、编解码、算哈希、进制/单位换算、算日期差、生成密码、统计字数、抽签、掷骰子、塔罗、看星座运势和黄历、设定时提醒、记待办——直接说就行，不用记命令
 
@@ -1642,7 +1639,7 @@ if (timer) clearTimeout(timer);
   }
 
   const KNOWN_OWNER_COMMANDS = [
-    "帮助", "状态", "服务器", "日志", "账单", "用量", "模型", "新对话", "重置", "画", "生图", "重画",
+    "帮助", "状态", "服务器", "日志", "账单", "用量", "模型",
     "开启用户名", "关闭用户名", "加管理员", "删管理员", "管理员列表", "加访客", "删访客", "访客列表",
     "拉黑", "解封", "黑名单", "限速", "解除限速", "限速列表",
     "加词", "删词", "词列表", "加屏蔽", "删屏蔽", "屏蔽列表",
@@ -1655,44 +1652,13 @@ if (timer) clearTimeout(timer);
     "改名", "开启", "关闭",
   ];
 
-  async function handleOwnerCommand(msg, chatId, senderId, body, opts = {}) {
+  async function handleOwnerCommand(msg, chatId, senderId, body) {
     const [cmd, ...rest] = body.split(/\s+/);
     const keyProp = "api" + "Key";
     const isPrivateChat = Boolean(msg.peerId?.userId) && !msg.peerId?.chatId && !msg.peerId?.channelId;
 
     if (cmd === "帮助" || cmd === "help") {
       await reply(msg, OWNER_HELP_TEXT);
-      return;
-    }
-
-    if (cmd === "新对话" || cmd === "重置" || cmd === "new" || cmd === "reset") {
-      const had = store.clear(chatId, senderId);
-      await reply(msg, had ? "已开启新对话，当前会话上下文已清空。" : "当前会话本来就没有上下文，直接开始聊吧。");
-      return;
-    }
-
-    if (cmd === "画" || cmd === "生图" || cmd === "imagine") {
-      const promptText = body.slice(cmd.length).trim();
-      if (!promptText) {
-        await reply(msg, "用法：/ai 画 <画面描述>，例如：/ai 画 穿校服的时崎狂三，黄昏教室。");
-        return;
-      }
-      const speakerName = typeof opts.getSpeakerName === "function" ? await opts.getSpeakerName() : "";
-      await handleImageGen(msg, chatId, senderId, speakerName, { question: promptText }, { overridePrompt: promptText });
-      return;
-    }
-
-    if (cmd === "重画" || cmd === "再画一张") {
-      const replied = typeof opts.getRepliedMsg === "function" ? await opts.getRepliedMsg() : null;
-      const rec =
-        (replied && replied.id != null ? generatedImages.getByMessage(chatId, replied.id) : null) ||
-        generatedImages.getLastForUser(chatId, senderId, 0);
-      if (!rec) {
-        await reply(msg, "最近没有找到你生成的图片记录，先用 /ai 画 <描述> 生成一张吧。");
-        return;
-      }
-      const speakerName = typeof opts.getSpeakerName === "function" ? await opts.getSpeakerName() : "";
-      await handleImageGen(msg, chatId, senderId, speakerName, { question: "重画" }, { overridePrompt: rec.prompt });
       return;
     }
 
@@ -2930,7 +2896,7 @@ if (timer) clearTimeout(timer);
     }
     const prompt = options.overridePrompt ? String(options.overridePrompt).trim() : extractImagePrompt(parsed.question);
     if (!prompt) {
-      await reply(msg, "请告诉我你想生成什么图片，例如：画一张 一只猫，或 /ai 画 一只猫。");
+      await reply(msg, "请告诉我你想生成什么图片，例如：画一张 一只猫。");
       return;
     }
     if (!options.skipCooldown && isCoolingDown(senderId)) return;
@@ -3457,7 +3423,7 @@ if (timer) clearTimeout(timer);
    * 号主在群里 @机器人发这些会先被号主命令路径接走（执行的是号主版），走到这里的都是公开版。
    * @returns {Promise<boolean>} 是否已处理
    */
-  async function handlePublicQuery(msg, question, ctx = {}) {
+  async function handlePublicQuery(msg, question) {
     const q = String(question || "").trim();
     if (q === "/ai") {
       await reply(msg, PUBLIC_HELP_TEXT);
@@ -3484,35 +3450,6 @@ if (timer) clearTimeout(timer);
         const p = config.systemPrompt;
         await reply(msg, `当前人设：\n${p.length > 1000 ? `${p.slice(0, 1000)}…` : p}`);
       }
-      return true;
-    }
-    if (q === "/ai 新对话" || q === "/ai 重置" || q === "/ai new" || q === "/ai reset") {
-      const had = ctx.chatId && ctx.senderId ? store.clear(ctx.chatId, ctx.senderId) : false;
-      await reply(msg, had ? "已开启新对话，你在当前会话的上下文已清空。" : "你在当前会话本来就没有上下文，直接开始聊吧。");
-      return true;
-    }
-    const drawMatch = q.match(/^\/ai\s+(?:画|生图|imagine)(?:\s+([\s\S]+))?$/i);
-    if (drawMatch) {
-      const promptText = String(drawMatch[1] || "").trim();
-      if (!promptText) {
-        await reply(msg, "用法：/ai 画 <画面描述>，例如：/ai 画 穿校服的时崎狂三，黄昏教室。");
-        return true;
-      }
-      const speakerName = typeof ctx.getSpeakerName === "function" ? await ctx.getSpeakerName() : "";
-      await handleImageGen(msg, ctx.chatId, ctx.senderId, speakerName, { question: promptText }, { overridePrompt: promptText });
-      return true;
-    }
-    if (q === "/ai 重画" || q === "/ai 再画一张") {
-      const replied = ctx.repliedMsg || null;
-      const rec =
-        (replied && replied.id != null ? generatedImages.getByMessage(ctx.chatId, replied.id) : null) ||
-        generatedImages.getLastForUser(ctx.chatId, ctx.senderId, 0);
-      if (!rec) {
-        await reply(msg, "最近没有找到你生成的图片记录，先用 /ai 画 <描述> 生成一张吧。");
-        return true;
-      }
-      const speakerName = typeof ctx.getSpeakerName === "function" ? await ctx.getSpeakerName() : "";
-      await handleImageGen(msg, ctx.chatId, ctx.senderId, speakerName, { question: "重画" }, { overridePrompt: rec.prompt });
       return true;
     }
     return false;
@@ -3614,19 +3551,7 @@ if (timer) clearTimeout(timer);
         if (body !== null) {
           pending.clear(chatId, senderId);
           sensitiveTombstones.delete(`${chatId}:${senderId}`);
-          await handleOwnerCommand(msg, chatId, senderId, body, {
-            getSpeakerName,
-            getRepliedMsg: async () => {
-              if ((msg.replyTo || msg.replyToMsgId != null) && typeof msg.getReplyMessage === "function") {
-                try {
-                  return await msg.getReplyMessage();
-                } catch {
-                  return null;
-                }
-              }
-              return null;
-            },
-          });
+          await handleOwnerCommand(msg, chatId, senderId, body);
           return;
         }
         const tbKey = `${chatId}:${senderId}`;
@@ -3784,11 +3709,8 @@ if (timer) clearTimeout(timer);
       }
 
 
-      // 公开命令：@我 后发 /ai 账单、/ai 模型、/ai 人设、/ai 新对话、/ai 画、/ai 重画 等，任何人可用。
-      if (
-        (!photoSource || /^\/ai\s+(?:重画|再画一张)$/.test(parsed.question.trim())) &&
-        (await handlePublicQuery(msg, parsed.question, { chatId, senderId, getSpeakerName, repliedMsg }))
-      ) {
+      // 公开命令：@我 后发 /ai 账单、/ai 模型、/ai 人设，任何人可用、不走模型。
+      if (!photoSource && (await handlePublicQuery(msg, parsed.question))) {
         return;
       }
 

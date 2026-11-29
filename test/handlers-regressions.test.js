@@ -1792,7 +1792,7 @@ test("回复机器人刚生成的图片说「我要的是校服狂三」：融�
   assert.ok(chatSys.includes("刚刚生成的一张图片"), "夸奖回复时应注入刚生成图片的提示词上下文");
 });
 
-test("交互完善：/ai 画、/ai 重画、/ai 新对话、pending 取消与输错命令提示", async () => {
+test("交互完善：自然语言重画、pending 取消、输错命令提示与普通文字回复上下文", async () => {
   const imgPrompts = [];
   const fakePng = Buffer.alloc(1200, 9).toString("base64");
   const f = fixture({
@@ -1811,31 +1811,26 @@ test("交互完善：/ai 画、/ai 重画、/ai 新对话、pending 取消与输
     },
   });
 
-  // 1) /ai 画 & /ai 重画
-  await f.handler(f.event("/ai 画 夕阳下的海边灯塔"));
+  // 1) 自然语言生图后直接说「再来一张」复用上次提示词重画
+  await f.handler(f.event("画一张 夕阳下的海边灯塔"));
   assert.equal(f.files.length, 1);
   assert.equal(imgPrompts[0], "夕阳下的海边灯塔");
-  await f.handler(f.event("/ai 重画"));
+  await f.handler(f.event("再来一张"));
   assert.equal(f.files.length, 2);
   assert.equal(imgPrompts[1], "夕阳下的海边灯塔");
 
-  // 2) /ai 新对话清空当前用户上下文
-  f.store.push("111", "111", "user", "旧问题");
-  await f.handler(f.event("/ai 新对话"));
-  assert.equal(f.store.get("111", "111").length, 0);
-
-  // 3) pending 活跃时发「取消」立即终止
+  // 2) pending 活跃时发「取消」立即终止
   await f.handler(f.event("/ai 换模型"));
   assert.ok(f.pending.peek("111", "111"), "发 /ai 换模型后应进入 pending");
   await f.handler(f.event("取消"));
   assert.equal(f.pending.peek("111", "111"), null, "发「取消」后应清空 pending");
   assert.ok(f.sends.some((m) => m.message.includes("已取消当前操作")));
 
-  // 4) 输错命令给出相近命令推荐
+  // 3) 输错命令给出相近命令推荐
   await f.handler(f.event("/ai 看api"));
   assert.ok(f.sends.some((m) => m.message.includes("/ai 查看api")));
 
-  // 5) 回复普通文字消息时把被回复原文注入上下文
+  // 4) 回复普通文字消息时把被回复原文注入上下文
   await f.handler(
     f.event("@mybot 这句话啥意思", {
       group: true,
