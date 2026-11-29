@@ -54,6 +54,18 @@ export function saveConfigJson(patch) {
   return next;
 }
 
+/**
+ * 生效用户名（v0.2.4）：账号实时用户名（登录后 getMe 拿到）优先，.env 的
+ * MY_USERNAME 只作兜底（账号没设用户名、或实时信息取不到时才用）。
+ * 在 Telegram 里改了用户名后不用再改 .env——重启后自动以实际用户名为准，
+ * 提及触发、号主命令提及、记事本过滤等所有用处都认这个生效值。
+ */
+export function resolveEffectiveUsername(meUsername, envUsername) {
+  const live = String(meUsername || "").trim().replace(/^@/, "");
+  if (live) return live;
+  return String(envUsername || "").trim().replace(/^@/, "");
+}
+
 function envBool(value, fallback) {
   if (value === undefined || value === "") return fallback;
   return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase());

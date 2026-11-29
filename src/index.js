@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import { NewMessage } from "telegram/events/index.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, resolveEffectiveUsername } from "./config.js";
 import { createLogger } from "./logger.js";
 import { ProviderPool } from "./providers.js";
 import { ensureProviderModels, inheritModels } from "./modeldetect.js";
@@ -42,11 +42,15 @@ async function main() {
   }
 
   const me = await client.getMe();
-  const username = me.username || config.myUsername;
+  // 生效用户名以账号实时信息为准（v0.2.4 定版）：.env 的 MY_USERNAME 只兜底，
+  // 改名后不用再上服务器改配置，重启自动跟上。下方一行日志写明最终生效值与来源。
+  const username = resolveEffectiveUsername(me && me.username, config.myUsername);
   logger.info(`登录成功：@${username}（ID ${me.id}），开始监听消息...`);
-  if (config.myUsername && config.myUsername !== username) {
-    logger.warn(`.env 的 MY_USERNAME（${config.myUsername}）与账号实际用户名（${username}）不一致，提及触发可能失灵，请改成实际用户名。`);
-  }
+  logger.info(
+    me && me.username
+      ? `生效用户名：@${username}（来源：账号实时信息${config.myUsername && config.myUsername !== username ? `；.env 的 MY_USERNAME 是 ${config.myUsername}，未采用` : ""}）`
+      : `生效用户名：@${username}（来源：.env 的 MY_USERNAME 兜底——账号实时信息没取到用户名）`,
+  );
   // 预热实体缓存：新会话只凭 ID 给没见过的私聊对象发消息会失败（缺 accessHash），
   // 先把已有对话的实体灌进缓存；失败不挡启动，发送路径上还有预热重试兜底。
   client.getDialogs().catch(() => {});

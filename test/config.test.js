@@ -208,3 +208,12 @@ test("envProviderDeleted=true：跳过 .env 提供方，只剩 customProviders�
     ["c1"],
   );
 });
+
+test("生效用户名：getMe 与 .env 不一致时以 getMe 为准（v0.2.4）", async () => {
+  const { resolveEffectiveUsername } = await import("../src/config.js");
+  assert.equal(resolveEffectiveUsername("new_name", "old_name"), "new_name");
+  assert.equal(resolveEffectiveUsername("@new_name", "old_name"), "new_name");
+  assert.equal(resolveEffectiveUsername("", "env_name"), "env_name");
+  assert.equal(resolveEffectiveUsername(undefined, "env_name"), "env_name");
+  assert.equal(resolveEffectiveUsername("", ""), "");
+});
