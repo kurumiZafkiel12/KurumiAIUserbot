@@ -81,3 +81,22 @@ test("fetchBalance：/user/balance 返回网页（json 解析失败）时按不�
   };
   assert.equal(await fetchBalance(entry, fakeFetch), null);
 });
+
+test("formatSub2apiBalance：Sub2API 风格 /v1/usage 余额（remaining + unit）", async () => {
+  const { formatSub2apiBalance } = await import("../src/billing.js");
+  assert.equal(
+    formatSub2apiBalance({ remaining: 12.3, unit: "USD", status: "active", isValid: true }),
+    "$12.30",
+  );
+  assert.equal(formatSub2apiBalance({ remaining: 3, unit: "CNY", status: "active" }), "¥3.00");
+  assert.equal(formatSub2apiBalance({ remaining: 0.99545916, unit: "USD", status: "active", isValid: true }), "$1.00");
+});
+
+test("formatSub2apiBalance：key 无效或状态异常按查不到处理", async () => {
+  const { formatSub2apiBalance } = await import("../src/billing.js");
+  assert.equal(formatSub2apiBalance({ remaining: 5, unit: "USD", isValid: false }), null);
+  assert.equal(formatSub2apiBalance({ remaining: 5, unit: "USD", status: "suspended" }), null);
+  assert.equal(formatSub2apiBalance({ unit: "USD", status: "active" }), null);
+  assert.equal(formatSub2apiBalance(null), null);
+  assert.equal(formatSub2apiBalance("html"), null);
+});

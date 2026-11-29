@@ -1,5 +1,6 @@
 // API 余额查询：先试 OpenAI 风格的账单接口（/dashboard/billing/*），
-// 再试 DeepSeek 风格的 /user/balance（官方接口，base 末尾的 /v1 要剥掉）。
+// 再试 DeepSeek 风格的 /user/balance（官方接口，base 末尾的 /v1 要剥掉），
+// 最后试 Sub2API 风格的 /v1/usage（key 用量接口，2026-11-29 实测于 voidstrap）。
 // 都不支持的（如余额只绑网站账号的公益站）返回 null，
 // 命令层显示「不支持用 Key 查询」，不报错。
 
@@ -46,6 +47,23 @@ export function formatVendorBalance(data) {
     return `${sym}0.00`;
   }
   return parts.join("；");
+}
+
+/**
+ * 把 Sub2API 风格 /v1/usage 的响应拼成人话。纯函数，可单测。
+ * 这类站点前两种接口都回前端 HTML 或 404，只有这个 key 用量接口回 JSON。
+ * @param {object} data { remaining（数字）, unit（如 USD）, isValid, status }
+ * @returns {string|null} 余额描述；key 无效、状态非 active、数据不可用返回 null
+ */
+export function formatSub2apiBalance(data) {
+  if (!data || typeof data !== "object") return null;
+  if (data.isValid === false) return null;
+  if (data.status != null && String(data.status).toLowerCase() !== "active") return null;
+  const remaining = Number(data.remaining);
+  if (!Number.isFinite(remaining)) return null;
+  const unit = String(data.unit || "USD").toUpperCase();
+  const sym = CURRENCY_SYMBOL[unit] || `${unit} `;
+  return `${sym}${remaining.toFixed(2)}`;
 }
 
 /** 查单个提供方的余额文本；查不到返回 null。带 60 秒缓存，避免频繁打接口。 */
@@ -96,6 +114,23 @@ export async function fetchBalance(entry, fetchImpl = fetch) {
       if (r3.ok) {
         const data = await r3.json().catch(() => null);
         text = formatVendorBalance(data);
+      }
+    } catch {
+      text = null;
+    }
+  }
+  if (text === null) {
+    // Sub2API 风格：GET {base}/v1/usage。base 已带 /v1 等版本段时直接拼 /usage，
+    // 不能拼成 /v1/v1/usage；不带版本段时才补 /v1/usage。
+    try {
+      const usageUrl = /\/v\d+(?:beta)?$/.test(base) ? `${base}/usage` : `${base}/v1/usage`;
+      const r4 = await fetchImpl(usageUrl, {
+        headers,
+        signal: AbortSignal.timeout(5000),
+      });
+      if (r4.ok) {
+        const data = await r4.json().catch(() => null);
+        text = formatSub2apiBalance(data);
       }
     } catch {
       text = null;

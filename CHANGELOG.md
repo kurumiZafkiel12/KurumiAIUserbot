@@ -2,6 +2,7 @@
 
 ## v0.2.4
 - 用户名自动读取（号主定版：改名不想再去 VPS 改配置）：启动登录成功后，生效用户名以 getMe 拿到的账号实时用户名为准——提及触发、带提及的号主命令、记事本过滤等所有用处都认它，配置重载时也保持；.env 的 MY_USERNAME 降为兜底，只在账号没设用户名或实时信息取不到时才用。日志在登录成功后多打一行「生效用户名：@…（来源：账号实时信息 / .env 兜底）」便于核对；此前那句「MY_USERNAME 与实际不一致、请改成实际用户名」的警告已删除（不再需要人工同步）。判定逻辑抽成 resolveEffectiveUsername 并补了单元测试（getMe 与 .env 不一致时以 getMe 为准）。README 与 .env.example 同步：MY_USERNAME 改为非必填。
+- 账单余额补第三种格式 Sub2API：这类站点前两种接口都回前端 HTML 或 404（实测 voidstrap：/dashboard/billing/* 与 /user/balance 全灭），只有 GET /v1/usage（带 key）回 JSON。查询顺序排在 OpenAI 风格与 DeepSeek 风格之后：base 已带 /v1 时拼 /usage、不带时拼 /v1/usage，不会拼出 /v1/v1/usage；解析 remaining + unit 显示余额，isValid=false 或 status 非 active 按查不到处理。解析函数 formatSub2apiBalance 附单元测试。
 
 ## v0.2.3
 - 加 API 不再手打模型名（号主 2026-11-29 明令）：/ai 加api、/ai 加聊天api、/ai 加生图api 的分步流程，收完名字、baseURL、key 后自动拉该接口的模型列表，回序号挑（同 /ai 换模型 的挑法，列表分条沿用现有逻辑），与 /ai 加识图api 原有做法统一；命令里一次给全前三段（只差模型）时同样直接拉列表。列表拉不到（接口不支持查询）时才退回发模型名全文。一步发全四个参数的老用法保留：最后一个参数仍是模型名、直接保存，不拉列表。
