@@ -1735,12 +1735,18 @@ test("回复机器人刚生成的图片说「我要的是校服狂三」：融�
     },
     model: (params) => {
       const sys = params.messages?.[0]?.content || "";
-      if (sys.includes("生图提示词改写助手")) {
-        return { choices: [{ message: { content: "穿校服的时崎狂三照片，去掉AI味，真实的外貌" } }] };
+      const usr = params.messages?.[1]?.content || "";
+      let out = "好的，喜欢就好！";
+      if (sys.includes("判断用户这句话的真实意图")) {
+        out = String(usr).includes("用户回复：我要的是校服") ? "REFINE" : "CHAT";
+      } else if (sys.includes("生图提示词改写助手")) {
+        out = "穿校服的时崎狂三照片，去掉AI味，真实的外貌";
+      } else if (sys.includes("生图提示词编写助手")) {
+        out = "狂三的照片（去掉AI味，真实的外貌）";
       }
-      if (!params.stream) return { choices: [{ message: { content: "好的，喜欢就好！" } }] };
+      if (!params.stream) return { choices: [{ message: { content: out } }] };
       return (async function* () {
-        yield { choices: [{ delta: { content: "好的，喜欢就好！" } }] };
+        yield { choices: [{ delta: { content: out } }] };
       })();
     },
     deps: {
@@ -1777,17 +1783,17 @@ test("回复机器人刚生成的图片说「我要的是校服狂三」：融�
   const allTexts = [...f.sends.map((m) => m.message), ...f.edits.map((e) => e.text)].join("\n");
   assert.ok(!allTexts.includes("识图模型暂时都不可用"), "绝不能把生成的图当新照片送进识图报错");
 
-  // 第 3 轮：回复第 2 张生成图夸「好看！」→ 走普通聊天，不重画、不识图
+  // 第 3 轮：回复第 2 张生成图夸「这个是真好看」→ 经 AI 意图判定为 CHAT，走普通聊天，不重画、不识图
   const secondSentMsgId = 504;
   await f.handler(
-    f.event("好看！", {
+    f.event("这个是真好看", {
       group: true,
       chat: "-100888",
       sender: "333",
       reply: { id: secondSentMsgId, out: true, photo: { id: 2 } },
     }),
   );
-  assert.equal(f.files.length, 2, "夸奖回复不应触发第 3 次生图");
+  assert.equal(f.files.length, 2, "夸奖回复「这个是真好看」绝不应触发第 3 次生图");
   const chatSys = f.modelCalls.at(-1)?.messages?.[0]?.content || "";
   assert.ok(chatSys.includes("刚刚生成的一张图片"), "夸奖回复时应注入刚生成图片的提示词上下文");
 });

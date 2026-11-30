@@ -316,9 +316,8 @@ const META_QUESTION_RE =
   /(提示词|prompt|什么模型|哪个模型|为什么|为啥|怎么画成|怎么会|咋画|是什么[？?]?$|啥意思|是不是画错)/i;
 
 /**
- * 当用户「回复机器人自己刚生成的图片」时，判断这句话是不是在提修改/重画要求。
- * 例如：「我要的是校服狂三」「背景换成樱花树下」「去掉AI味」「重画」。
- * 排除明确的识图提问（「描述一下」「这是谁」）、元信息/原因提问（「提示词是什么」「为什么是金发」）与纯夸奖闲聊（「好看！」「谢谢」）。
+ * 当用户「回复机器人自己刚生成的图片」时，用规则做确定性兜底判定（聊天模型不可用时使用）：
+ * 只认明确的改图/重画/修改指令，绝不再把任意短句（如「这个是真好看」「终于画对了」）误判为改图。
  */
 export function isImageRefinementRequest(question) {
   const q = String(question || "").trim();
@@ -328,12 +327,16 @@ export function isImageRefinementRequest(question) {
   if (META_QUESTION_RE.test(q)) return false;
   if (isImageRegenOnly(q)) return true;
   if (REFINE_CUE_RE.test(q)) return true;
-  // 问句（以 ？/? 结尾且不含明确改图/重画词）：如「你画的这是谁？」「这图咋这样？」，进聊天不盲目重画。
   if (/[？?]$/.test(q)) return false;
   if (isImageGenRequest(q) || isLooseImageGenRequest(q)) return true;
-  // 短句非问句（如直接回「校服狂三」「穿白衬衫」「樱花背景」）：在回复生图的语境下视为直接纠偏。
-  if (q.length <= 24 && !/[？?吗呢么]$/.test(q)) return true;
   return false;
+}
+
+/** 询问生成图元信息/原因的纯问句判定（导出供 handlers 快速短路，不必再调模型判断意图）。 */
+export function isGeneratedImageMetaQuestion(question) {
+  const q = String(question || "").trim();
+  if (!q) return false;
+  return META_QUESTION_RE.test(q);
 }
 
 /** 聊天模型不可用或融合失败时的规则兜底提示词拼接。 */

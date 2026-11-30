@@ -167,9 +167,11 @@ test("isImageRegenOnly / isImageRefinementRequest：回复生成图时准确区�
   assert.equal(isImageRefinementRequest("描述一下这张图里的细节"), false);
   assert.equal(isVisionIntentOnGeneratedImage("图里有什么"), true);
 
-  // 纯夸奖闲聊不应重画也不应走识图
+  // 纯夸奖/评价闲聊不应重画也不应走识图（含真实截图原话「这个是真好看」）
   assert.equal(isImageRefinementRequest("好看！"), false);
   assert.equal(isImageRefinementRequest("谢谢"), false);
+  assert.equal(isImageRefinementRequest("这个是真好看"), false);
+  assert.equal(isImageRefinementRequest("终于画对了"), false);
   assert.equal(isVisionIntentOnGeneratedImage("好看！"), false);
 
   // 询问提示词/模型/原因的问句（真实截图原话）：绝不能误触发再次生图

@@ -73,6 +73,7 @@ import {
   isImageRegenOnly,
   isImageRefinementRequest,
   isVisionIntentOnGeneratedImage,
+  isGeneratedImageMetaQuestion,
   buildMergedImagePrompt,
 } from "./imagegen.js";
 import { decideSplit, MAX_SPLIT_PARTS } from "./split.js";
@@ -3147,6 +3148,46 @@ if (timer) clearTimeout(timer);
   }
 
   /**
+   * 判定用户「回复机器人刚生成的图片」时的真实意图（v0.3.2，遵从「能让 AI 判断的不写死词表」）：
+   * - 返回 "refine"（改图/重画）、"vision"（识图分析）、"chat"（夸奖/评价/闲聊/问提示词）。
+   * - 明显口令先短路（纯重画 / 明确识图 / 问提示词），其余交聊天模型极速单词判定，
+   *   模型不可用时回落严格规则 isImageRefinementRequest，绝不把「这个是真好看」误判成生图。
+   */
+  async function classifyGeneratedImageReply(question, basePrompt) {
+    const q = String(question || "").trim();
+    if (!q) return "chat";
+    if (isImageRegenOnly(q)) return "refine";
+    if (isGeneratedImageMetaQuestion(q)) return "chat";
+    if (isVisionIntentOnGeneratedImage(q)) return "vision";
+    try {
+      const out = await askModelOnce(
+        [
+          {
+            role: "system",
+            content:
+              "用户正在回复你刚刚生成的一张图片。判断用户这句话的真实意图，只输出以下三个英文词之一（不要任何标点或解释）：\n" +
+              "REFINE — 用户想基于这张图修改、纠偏、换装、换风格、换场景或重新画一张（例如「我要的是校服狂三」「背景换成夜景」「头发再深一点」「换个姿势」「再来一张」）\n" +
+              "VISION — 用户想让你识别图片内容、描述细节或提取图中文字\n" +
+              "CHAT — 用户只是夸奖、评价、吐槽、闲聊或问原因/提示词，不需要重新画图（例如「这个是真好看」「终于画对了」「哈哈太像了」「谢谢」「用的什么提示词」）",
+          },
+          {
+            role: "user",
+            content: `原图提示词：${String(basePrompt || "").slice(0, 200)}\n用户回复：${q}`,
+          },
+        ],
+        { coolDownOnFail: false },
+      );
+      const token = String(out || "").trim().toUpperCase();
+      if (token.startsWith("REFINE")) return "refine";
+      if (token.startsWith("VISION")) return "vision";
+      if (token.startsWith("CHAT")) return "chat";
+    } catch (err) {
+      logger.warn(`生成图回复意图判定失败，回落规则：${err.message}`);
+    }
+    return isImageRefinementRequest(q) ? "refine" : "chat";
+  }
+
+  /**
    * 追问改图 / 重画：回复机器人刚生成的图说「我要的是校服狂三」「背景换成夜晚」或「重画」时，
    * 结合原提示词生成新图，而不是把机器人自己的生成图当新照片送进识图。
    */
@@ -3968,22 +4009,25 @@ if (timer) clearTimeout(timer);
       const speakerName = await getSpeakerName();
       const speakerUsername = await getSpeakerUsername();
 
-      // 回复机器人自己刚生成的图片：优先识别为「改图/重画/接话」，绝不误当成全新照片送进识图。
+      // 回复机器人自己刚生成的图片：交 AI 判定真实意图（改图 / 识图 / 闲聊夸奖），
+      // 绝不把「这个是真好看」误当改图重画，也不把「我要的是校服狂三」误当新照片识图（v0.3.2）。
       if (photoSource && photoSource === repliedMsg && isReplyToSelf(repliedMsg, selfId)) {
         let genRec = generatedImages.getByMessage(chatId, repliedMsg.id);
         if (!genRec && isImageRefinementRequest(parsed.question)) {
           genRec = generatedImages.getLastForUser(chatId, senderId, 30 * 60_000);
         }
         if (genRec) {
-          if (isImageRefinementRequest(parsed.question)) {
+          const intent = await classifyGeneratedImageReply(parsed.question, genRec.prompt);
+          if (intent === "refine") {
             await handleImageRefine(msg, chatId, senderId, speakerName, genRec, parsed.question);
             return;
           }
-          if (!isVisionIntentOnGeneratedImage(parsed.question)) {
+          if (intent === "chat") {
             const genNote = `【上下文提示】用户正在回复你刚刚生成的一张图片（原提示词：「${genRec.prompt.slice(0, 300)}」）。请顺着这幅刚生成的图自然接话，不要说看不到图片。`;
             await handleChat(msg, chatId, senderId, speakerName, parsed, speakerUsername, genNote);
             return;
           }
+          // intent === "vision" 才继续往下走识图通道。
         }
       }
 
