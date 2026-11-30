@@ -1,5 +1,8 @@
 # 更新日志
 
+## v0.3.5
+- 从源头解决 Claude 裸写 `<invoke>/<parameter>` XML 工具调用的问题：`useTools` 判定提前到 `buildSystemParts` 之前，仅在本轮真挂载原生 `tools` 通道时才注入 `TOOLS_PROMPT_NOTE`（未挂工具通道时明确告知无工具通道、禁止输出 XML 标记）；同时补齐 `toolGate` 漏掉的群记录词（`聊了啥`/`聊天记录`/`实时拉`/`拉一次`/`群记录` 等）与生图追问词（`改图`/`重画`/`写实`/`画风` 等），并将续聊工具门放宽至 20 字内短追问。
+
 ## v0.3.4
 - 彻底堵死 Kiro/Claude 残缺 XML 泄漏：支持抢救被反代吞掉开头 `<invoke>`、只剩 `<parameter name="prompt">...</parameter></invoke>` 的生图调用；并在所有最终回复发送前无条件运行 `stripTextToolCalls`，即使出现孤立 `</invoke>` 或残缺标签也绝不会再发到群里。
 

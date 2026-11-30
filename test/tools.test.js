@@ -478,3 +478,10 @@ test("v0.3.3 group_history：懒加载 getSender 并标注显示名与 @username
   assert.match(out, /林佳嘉\(@linjiajia\)：大家晚上好/);
   assert.match(out, /我（本机器人）：我来回复一下/);
 });
+
+test("v0.3.5 toolGate：覆盖群记录拉取与生图追问关键词", () => {
+  assert.equal(toolGate("实时拉一次，看看上面100句内聊了啥"), true);
+  assert.equal(toolGate("看看今天群里聊了什么"), true);
+  assert.equal(toolGate("偏写实，要有场景（动漫里的）"), true);
+  assert.equal(toolGate("晚上好呀"), false);
+});

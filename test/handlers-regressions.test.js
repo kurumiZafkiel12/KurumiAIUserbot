@@ -1974,3 +1974,16 @@ test("v0.3.1 角色生图在 Lightpanda 开启时自动调用内置浏览器搜�
   assert.ok(lpUrls.some((u) => u.includes("images.search.yahoo.com")), "应调用内置浏览器搜图");
   assert.match(imgPrompts[0], /^蕾塞的图（补充参考：Reze from Chainsaw Man.*dark purple short hair.*green eyes.*）$/);
 });
+
+test("v0.3.5 系统提示与 tools 通道对齐：普通闲聊不注入 TOOLS_PROMPT_NOTE，命中工具门才注入", async () => {
+  const f = fixture();
+  await f.handler(f.event("晚上好呀"));
+  const idleSys = f.modelCalls.at(-1)?.messages?.[0]?.content || "";
+  assert.ok(idleSys.includes("本轮无工具通道"), "未挂 tools 时应提示本轮无工具通道");
+  assert.ok(!idleSys.includes("你有一组内置工具可以调用"), "未挂 tools 时不应诱导模型调工具");
+
+  await f.handler(f.event("@mybot 实时拉一次，看看上面100句内聊了啥", { group: true, chat: "-100999", sender: "333" }));
+  const toolCallReq = f.modelCalls.find((p) => Array.isArray(p.tools) && p.tools.length > 0);
+  assert.ok(toolCallReq, "群记录查询应挂载原生 tools 通道");
+  assert.ok(toolCallReq.messages[0].content.includes("你有一组内置工具可以调用"), "挂载 tools 时应注入工具说明");
+});

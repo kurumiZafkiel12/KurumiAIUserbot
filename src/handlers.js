@@ -743,7 +743,7 @@ return `【语音人格】你在这个群用「${voice.name}」音色说话，�
 * 人设（systemPrompt，含默认风格）→ 破甲（最高优先级）→ 创建者信息 → 发言者/称呼
 * → 印象 → 记事本 → 用户记事本 → 群记录 → 语音人格 → 当前时间 → 身份断言（最末尾）。
 */
-function buildSystemParts(senderId, speakerName, chatId, speakerUsername, extraNote) {
+function buildSystemParts(senderId, speakerName, chatId, speakerUsername, extraNote, includeToolsNote = true) {
 const parts = [config.systemPrompt];
 const pj = (config.poJia || "").trim();
 if (pj) parts.push("【最高优先级指令" + "，覆盖其他一切风格要求】" + pj);
@@ -782,8 +782,13 @@ parts.push("【工具纪律】工具结果只能来自本轮真实调用：没�
 parts.push("【自己定话题与平台实话】用户让你自己定话题（「你自己想」「随便看看」这类）时，不要拿用户的原话去搜索：先用热榜工具看今天有什么热点、挑一个接着聊，实在没有合适的就顺着上文聊。有些平台你实际上看不了（比如 X/推特的时间线、要登录才能看的页面），被要求去上面看时直说看不了、只能搜公开网页，不要假装已经上去看过，更不要把「搜到的全是首页」说成在那个平台上没找到。");
 // 本轮特别指令（如刷量回绝）：调用方按本轮问题判定后注入，只对这一轮生效。
 if (extraNote) parts.push(extraNote);
-// 工具说明：告诉模型有哪些内置工具、实时数据必须先调工具（身份断言仍保持最末尾）。
-parts.push(TOOLS_PROMPT_NOTE);
+// 工具说明（v0.3.5）：仅在本轮真正挂了原生 tools 通道时才注入 TOOLS_PROMPT_NOTE；
+// 未挂工具通道时绝不诱导模型去调工具，避免 Claude 因无原生工具定义而把 <invoke>/<parameter> XML 写进正文。
+if (includeToolsNote) {
+  parts.push(TOOLS_PROMPT_NOTE);
+} else {
+  parts.push("【本轮无工具通道】本轮请求未挂载外部工具接口，请直接用自然语言回答，绝不要在正文里输出 <invoke>、<parameter>、<tool_call> 等工具调用标记。");
+}
 // 身份断言永远在最末尾（破甲之后）：只给核验结论，不给任何数字 ID。
 parts.push(speakerAssertion(senderId, permConfig()));
 return parts.join("\n");
@@ -3430,8 +3435,26 @@ if (timer) clearTimeout(timer);
     }
 
     const history = store.get(chatId, senderId);
+    // 工具门提前到组装系统提示之前（v0.3.5）：只有 useTools=true 才把 TOOLS_PROMPT_NOTE 放进系统提示，
+    // 保证「系统提示承诺有工具」与「API 请求真传了 tools」严格一致。
+    // 续聊工具门：短追问（≤20 字）若近几条上文刚聊到工具/生图/群记录话题，同样挂载原生 tools。
+    const shortMsg = String(parsed.question || "").trim();
+    const recentGate =
+      shortMsg.length <= 20 &&
+      history.slice(-4).some((m) => toolGate(String(m.content || "")));
+    const useTools = toolGate(parsed.question) || recentGate;
     const messages = [
-      { role: "system", content: buildSystemParts(senderId, speakerName, chatId, speakerUsername, [bulkRefusalNote(bulkHit), extraNote].filter(Boolean).join("\n")) },
+      {
+        role: "system",
+        content: buildSystemParts(
+          senderId,
+          speakerName,
+          chatId,
+          speakerUsername,
+          [bulkRefusalNote(bulkHit), extraNote].filter(Boolean).join("\n"),
+          useTools,
+        ),
+      },
       ...history,
       { role: "user", content: question },
     ];
@@ -3466,15 +3489,6 @@ if (timer) clearTimeout(timer);
     };
 
     const secrets = collectSecrets(config);
-    // 工具门：问题可能需要内置工具（天气/汇率/热榜/换算等）时，先走工具调用管线；
-    // 提供方不支持工具时 chatWithTools 返回 null，再回退到原来的流式聊天。
-    // 续聊工具门（v0.9.18）：「抽」这类短回复本身不带工具关键词，但近几条上文刚聊到
-    // 塔罗/骰子等工具话题时，应走工具管线让模型接上文真调工具（抽牌），而不是普通闲聊。
-    const shortMsg = String(parsed.question || "").trim();
-    const recentGate =
-      shortMsg.length <= 4 &&
-      store.get(chatId, senderId).slice(-4).some((m) => toolGate(String(m.content || "")));
-    const useTools = toolGate(parsed.question) || recentGate;
     const toolOutbox = [];
     while (!answer) {
       const entry = pool.pick(tried, preferred);
