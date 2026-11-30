@@ -1366,15 +1366,39 @@ export function extractTextToolCalls(text) {
     if (toolName) calls.push({ name: toolName, args });
   }
 
+  // 3) 残缺 XML 抢救（v0.3.4，Kiro 反代吞掉开头 <invoke> 只漏出 <parameter ...>...</parameter></invoke>）：
+  //    前面未解析出完整调用但存在 <parameter name="..."> 时，按参数名还原对应工具（prompt 唯一对应 generate_image）。
+  if (calls.length === 0 && /<(?:antml:)?parameter\s+/i.test(s)) {
+    const orphanArgs = {};
+    let orphanTool = "";
+    const paramRe = /<(?:antml:)?parameter\s+[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/(?:antml:)?parameter>/gi;
+    let pm;
+    while ((pm = paramRe.exec(s)) !== null) {
+      const pName = pm[1].trim();
+      const rawVal = pm[2].trim();
+      if (!pName) continue;
+      if ((pName === "tool_name" || pName === "name") && !orphanTool) {
+        orphanTool = rawVal;
+        continue;
+      }
+      orphanArgs[pName] = rawVal;
+    }
+    if (!orphanTool && typeof orphanArgs.prompt === "string" && orphanArgs.prompt) {
+      orphanTool = "generate_image";
+    }
+    if (orphanTool) calls.push({ name: orphanTool, args: orphanArgs });
+  }
+
   return calls;
 }
 
-/** 剥掉文本里的 <tool_call> / <invoke> / <invoke:xxx> / <function_calls> / <parameter> 块（抢救失败时的兜底，绝不能把标记发给用户）。 */
+/** 剥掉文本里的 <tool_call> / <invoke> / <invoke:xxx> / <function_calls> / <parameter> 块（兜底绝不能把标记发给用户）。 */
 export function stripTextToolCalls(text) {
   return String(text || "")
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
     .replace(/<(?:antml:)?function_calls>[\s\S]*?<\/(?:antml:)?function_calls>/gi, "")
     .replace(/<(?:antml:)?invoke(?::[A-Za-z0-9_.-]+)?(?:\s[^>]*)?\/?>[\s\S]*?<\/(?:antml:)?invoke(?::[A-Za-z0-9_.-]+)?>/gi, "")
+    .replace(/<(?:antml:)?parameter(?:\s[^>]*)?>[\s\S]*?<\/(?:antml:)?parameter>/gi, "")
     .replace(/<\/?(?:antml:)?(?:function_calls|invoke(?::[A-Za-z0-9_.-]+)?|parameter)(?:\s[^>]*)?\/?>/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

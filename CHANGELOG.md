@@ -1,5 +1,8 @@
 # 更新日志
 
+## v0.3.4
+- 彻底堵死 Kiro/Claude 残缺 XML 泄漏：支持抢救被反代吞掉开头 `<invoke>`、只剩 `<parameter name="prompt">...</parameter></invoke>` 的生图调用；并在所有最终回复发送前无条件运行 `stripTextToolCalls`，即使出现孤立 `</invoke>` 或残缺标签也绝不会再发到群里。
+
 ## v0.3.3
 - 修复 Claude/Kiro 吐出冒号式 `<invoke:group_history>...</invoke>` XML 工具调用未执行且原文泄漏的问题，纳入 `extractTextToolCalls` / `stripTextToolCalls` 抢救与剥离。
 - 强化群消息发言人识别：`group_history` 实时拉取在 `m.sender` 缺失时自动懒加载 `m.getSender()`（带缓存），并同时标注显示名与 `(@username)` 及机器人自身发言；被动群记录同步附带 `(@username)`，让模型明确知道每句话是谁发的。

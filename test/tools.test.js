@@ -454,6 +454,11 @@ test("v0.2.9 extractTextToolCalls / stripTextToolCalls：识别并剥离 Claude/
   const colonXml = `<invoke:group_history>\n</invoke>`;
   assert.deepEqual(extractTextToolCalls(colonXml), [{ name: "group_history", args: {} }]);
   assert.equal(stripTextToolCalls(colonXml), "");
+
+  // 真实截图原样（v0.3.4）：反代吞掉开头 <invoke>，只剩 <parameter name="prompt">...</parameter></invoke>
+  const orphanXml = `<parameter name="prompt">动漫风格，中野三玖，夜晚的城市街道</parameter>\n</invoke>`;
+  assert.deepEqual(extractTextToolCalls(orphanXml), [{ name: "generate_image", args: { prompt: "动漫风格，中野三玖，夜晚的城市街道" } }]);
+  assert.equal(stripTextToolCalls(orphanXml), "");
 });
 
 test("v0.3.3 group_history：懒加载 getSender 并标注显示名与 @username", async () => {

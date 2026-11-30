@@ -3588,6 +3588,15 @@ if (timer) clearTimeout(timer);
       }
     }
 
+    // 兜底剥离所有残缺工具调用 XML 标记（v0.3.4）：哪怕上面没匹配成合法调用（如孤立的 </invoke>），
+    // 也绝不把原始 XML 标签发到聊天里。
+    {
+      const stripped = stripTextToolCalls(answer);
+      if (stripped !== String(answer || "").trim()) {
+        answer = stripped || "刚才响应有点异常，再发一次试试？";
+      }
+    }
+
     // 出口脱敏：最终回复与存入上下文的文本都先过滤（配置 key 逐字打码 + sk- 长串打码），
     // 防止模型把 key 样式的字符串编进回复里吓人。
     const clean = scrubSecrets(answer, secrets);
