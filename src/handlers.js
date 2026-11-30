@@ -3000,35 +3000,40 @@ if (timer) clearTimeout(timer);
   }
 
   /**
-   * 统一由聊天 API 把用户的简短生图需求扩写成专业、精准的生图提示词（v0.3.0 / v0.3.1）：
-   * 涉及已知动漫/游戏/影视角色时，必要时先通过内置浏览器搜图/搜设定拿到真实外貌参考，
-   * 补齐英文/日文原名、作品名及标志性外貌特征（发色/瞳色/服装/配饰），避免画偏；
-   * 聊天 API 不可用或失败时自动回退用户原话，绝不阻塞生图。
+   * 用户原话优先直给生图模型，聊天 API 只做简短补充（v0.3.3）：
+   * - 永远把用户的原始需求（rawPrompt）原封不动放在最前面传给 GPT 等生图模型，防止聊天模型擅自改掉画风/构图方向；
+   * - 聊天模型只负责输出简短的事实补充（如动漫角色英文/日文原名、作品名及准确发色/瞳色/标志性配饰；有浏览器参考时严格按参考补）；
+   * - 如果不需要补充（或模型输出 NONE / 失败），直接原样返回 rawPrompt。
    */
   async function expandImagePromptWithLLM(rawPrompt, referenceContext = "") {
-    const fallback = String(rawPrompt || "").trim();
-    if (!fallback) return "";
+    const original = String(rawPrompt || "").trim();
+    if (!original) return "";
     try {
       const userContent = referenceContext
-        ? `用户的生图需求：${fallback}\n\n${referenceContext}\n\n请严格以上方参考资料中的真实发色、发型、瞳色与标志性配饰为准（覆盖可能记错的印象），同时保留用户明确指定的服装/场景/风格要求。`
-        : `用户的生图需求：${fallback}`;
+        ? `用户原始生图要求：${original}\n\n${referenceContext}\n\n请只输出需要补充的简短事实细节（如角色英文/日文原名、作品名、参考资料中的准确发色/瞳色/标志性配饰），不要重写用户原话，不要改变用户指定的风格或场景。若无需补充，只输出 NONE。`
+        : `用户原始生图要求：${original}\n\n若涉及已知动漫/游戏/影视角色且用户未写全外貌细节，只输出简短的事实补充（角色英文/日文原名、作品名、准确发色/瞳色/标志性配饰）；若用户要求本身已清晰或为普通风景物体无需补充，只输出 NONE。不要重写用户原话，不要改动用户方向。`;
       const out = await askModelOnce(
         [
           {
             role: "system",
             content:
-              "你是生图提示词编写助手。把用户的生图需求扩写成一段精准、自然、直接可用于文生图模型的提示词（中英混排或英文均可）。规则：1. 若涉及已知动漫/游戏/影视角色，必须写出角色英文或日文原名与作品名（如 Reze from Chainsaw Man、Kurumi Tokisaki from Date A Live），并准确写出其标志性外貌特征（发色、发型、瞳色、标志性配饰与服装），严禁编造错误的发色或设定；若提供了浏览器检索到的参考资料，必须严格以参考资料中的发色/瞳色/外貌为准。2. 严格保留用户明确要求的服装、场景、风格与画质约束（如校服、写实、去掉AI味等），不要擅自篡改。3. 只输出最终提示词本身一行，不要引号、不要前缀、不要任何解释。",
+              "你是生图提示词补充助手。用户的原始提示词会被原样发给生图模型，你绝对不要重写或改动用户的构图、画风、氛围和要求；你只负责在必要时输出一行简短的补充信息（≤120字，例如角色英文/日文原名、作品名、准确发色/瞳色/标志性配饰；若有浏览器参考资料则严格以参考资料为准）。不需要补充时只输出 NONE。不要引号、不要前缀、不要解释。",
           },
           { role: "user", content: userContent },
         ],
         { coolDownOnFail: false },
       );
       const cleaned = String(out || "").trim().replace(/^["「『]+|["」』]+$/g, "").trim();
-      if (cleaned && cleaned.length >= 2 && cleaned.length <= 1500) return cleaned;
+      if (!cleaned || /^none$/i.test(cleaned) || cleaned === "无" || cleaned === "不需要") {
+        return original;
+      }
+      if (cleaned.length <= 600) {
+        return `${original}（补充参考：${cleaned}）`;
+      }
     } catch (err) {
-      logger.warn(`生图提示词扩写失败，回落原始描述：${err.message}`);
+      logger.warn(`生图提示词补充失败，直接用原始描述：${err.message}`);
     }
-    return fallback;
+    return original;
   }
 
   async function handleImageGen(msg, chatId, senderId, speakerName, parsed, options = {}) {
@@ -3846,7 +3851,12 @@ if (timer) clearTimeout(timer);
       // 不会记进行录；机器人的回复是 out 消息、更早就返回了，也不会记）。
       if (!isPrivateChat && text && recordsEnabledFor(chatId)) {
         const name = await getSpeakerName();
-        records.record(chatId, { name: name || "群友", senderId, text });
+        const uname = await getSpeakerUsername();
+        const speakerLabel =
+          name && uname && name.toLowerCase() !== uname.toLowerCase()
+            ? `${name}(@${uname})`
+            : name || (uname ? `@${uname}` : "群友");
+        records.record(chatId, { name: speakerLabel, senderId, text });
       }
 
       // 全局暂停门禁：创建者用 /ai 关闭 后，谁的提问都不回、不调模型（省 token）。

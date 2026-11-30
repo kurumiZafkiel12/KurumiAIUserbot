@@ -449,4 +449,27 @@ test("v0.2.9 extractTextToolCalls / stripTextToolCalls：识别并剥离 Claude/
   const calls2 = extractTextToolCalls(stdXml);
   assert.deepEqual(calls2, [{ name: "generate_image", args: { prompt: "惠惠" } }]);
   assert.equal(stripTextToolCalls(stdXml), "好的马上画");
+
+  // 真实截图原样（v0.3.3）：冒号式 <invoke:group_history>\n</invoke>
+  const colonXml = `<invoke:group_history>\n</invoke>`;
+  assert.deepEqual(extractTextToolCalls(colonXml), [{ name: "group_history", args: {} }]);
+  assert.equal(stripTextToolCalls(colonXml), "");
+});
+
+test("v0.3.3 group_history：懒加载 getSender 并标注显示名与 @username", async () => {
+  const def = TOOL_DEFS.find((t) => t.name === "group_history");
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fakeMsgs = [
+    { date: nowSec - 60, message: "我来回复一下", out: true, sender: null },
+    {
+      date: nowSec - 120,
+      message: "大家晚上好",
+      senderId: 42,
+      sender: null,
+      getSender: async () => ({ firstName: "林佳嘉", username: "linjiajia" }),
+    },
+  ];
+  const out = await def.run({ hours: 24 }, { chatId: "-100999", timezone: "Asia/Shanghai", client: { getMessages: async () => fakeMsgs } });
+  assert.match(out, /林佳嘉\(@linjiajia\)：大家晚上好/);
+  assert.match(out, /我（本机器人）：我来回复一下/);
 });

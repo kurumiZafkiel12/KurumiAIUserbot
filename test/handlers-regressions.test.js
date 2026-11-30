@@ -1741,8 +1741,8 @@ test("回复机器人刚生成的图片说「我要的是校服狂三」：融�
         out = String(usr).includes("用户回复：我要的是校服") ? "REFINE" : "CHAT";
       } else if (sys.includes("生图提示词改写助手")) {
         out = "穿校服的时崎狂三照片，去掉AI味，真实的外貌";
-      } else if (sys.includes("生图提示词编写助手")) {
-        out = "狂三的照片（去掉AI味，真实的外貌）";
+      } else if (sys.includes("生图提示词补充助手")) {
+        out = "NONE";
       }
       if (!params.stream) return { choices: [{ message: { content: out } }] };
       return (async function* () {
@@ -1810,8 +1810,8 @@ test("交互完善：自然语言重画、pending 取消、输错命令提示与
     },
     model: (params) => {
       const sys = params.messages?.[0]?.content || "";
-      const out = sys.includes("生图提示词编写助手")
-        ? "夕阳下的海边灯塔，暖橙色晚霞与海浪，电影感构图"
+      const out = sys.includes("生图提示词补充助手")
+        ? "暖橙色晚霞与海浪，电影感构图"
         : "离线回答。";
       if (!params.stream) return { choices: [{ message: { content: out } }] };
       return (async function* () {
@@ -1936,9 +1936,9 @@ test("v0.3.1 角色生图在 Lightpanda 开启时自动调用内置浏览器搜�
       let out = "离线回答。";
       if (sys.includes("是否涉及具体的动漫")) {
         out = "蕾塞 链锯人";
-      } else if (sys.includes("生图提示词编写助手")) {
-        assert.ok(String(usr).includes("紫黑色短发"), "扩写提示词应收到浏览器搜图识图拿到的真实发色");
-        out = "Reze from Chainsaw Man, dark purple short hair, green eyes, black choker with grenade pin, cafe uniform";
+      } else if (sys.includes("生图提示词补充助手")) {
+        assert.ok(String(usr).includes("紫黑色短发"), "补充助手应收到浏览器搜图识图拿到的真实发色");
+        out = "Reze from Chainsaw Man, dark purple short hair, green eyes, black choker with grenade pin";
       }
       if (!params.stream) return { choices: [{ message: { content: out } }] };
       return (async function* () {
@@ -1972,5 +1972,5 @@ test("v0.3.1 角色生图在 Lightpanda 开启时自动调用内置浏览器搜�
   await f.handler(f.event("画一张 蕾塞的图"));
   assert.equal(f.files.length, 1, "应成功生成图片");
   assert.ok(lpUrls.some((u) => u.includes("images.search.yahoo.com")), "应调用内置浏览器搜图");
-  assert.match(imgPrompts[0], /Reze from Chainsaw Man.*dark purple short hair.*green eyes/);
+  assert.match(imgPrompts[0], /^蕾塞的图（补充参考：Reze from Chainsaw Man.*dark purple short hair.*green eyes.*）$/);
 });

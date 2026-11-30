@@ -1122,17 +1122,43 @@ export async function groupHistoryTool(args, ctx) {
   }
   const since = Date.now() - hours * 3600 * 1000;
   const items = [];
+  const senderCache = new Map();
   for (const m of msgs || []) {
     if (!m || m.action) continue; // 入群/置顶等服务消息不算聊天
     const tsMs = typeof m.date === "number" ? m.date * 1000 : NaN;
     if (Number.isNaN(tsMs) || tsMs < since) continue;
     const text = String(m.message || "").replace(/\s+/g, " ").trim();
     if (!text) continue; // 纯图片/贴纸没有文字内容，跳过
-    const s = m.sender;
-    const fromSender = s
-      ? String(s.firstName ? [s.firstName, s.lastName].filter(Boolean).join(" ") : s.title || s.username || "").trim()
-      : "";
-    const name = fromSender || (m.postAuthor ? String(m.postAuthor).trim() : "") || "群友";
+    let s = m.sender || null;
+    const sid = m.senderId != null ? String(m.senderId) : "";
+    if (!s && sid && senderCache.has(sid)) {
+      s = senderCache.get(sid);
+    } else if (!s && typeof m.getSender === "function") {
+      try {
+        s = await m.getSender();
+        if (sid) senderCache.set(sid, s || null);
+      } catch {
+        if (sid) senderCache.set(sid, null);
+      }
+    } else if (s && sid && !senderCache.has(sid)) {
+      senderCache.set(sid, s);
+    }
+    let fromSender = "";
+    if (s) {
+      const display = String(
+        s.firstName ? [s.firstName, s.lastName].filter(Boolean).join(" ") : s.title || s.username || "",
+      ).trim();
+      const uname = s.username ? String(s.username).trim() : "";
+      if (display && uname && display.toLowerCase() !== uname.toLowerCase()) {
+        fromSender = `${display}(@${uname})`;
+      } else {
+        fromSender = display || (uname ? `@${uname}` : "");
+      }
+    }
+    const name =
+      fromSender ||
+      (m.postAuthor ? String(m.postAuthor).trim() : "") ||
+      (m.out ? "我（本机器人）" : sid ? `群友#${sid.slice(-4)}` : "群友");
     items.push({ ts: new Date(tsMs).toISOString(), name, text });
   }
   items.reverse(); // getMessages 返回新→旧，渲染要旧→新
@@ -1307,13 +1333,15 @@ export function extractTextToolCalls(text) {
     }
   }
 
-  // 2) <(antml:)?invoke ...> ... </(antml:)?invoke>（含 <invoke/> 自闭合头 + </invoke> 尾的畸形输出）
-  const invokeRe = /<(?:antml:)?invoke(?:\s+([^>]*?))?\s*\/?>([\s\S]*?)<\/(?:antml:)?invoke>/gi;
+  // 2) <(antml:)?invoke(:tool_name | attrs...)> ... </(antml:)?invoke>
+  //    兼容：<invoke name="x">、<invoke:group_history>、<invoke/><parameter name="tool_name">x</parameter>
+  const invokeRe = /<(?:antml:)?invoke(?::([A-Za-z0-9_.-]+))?(?:\s+([^>]*?))?\s*\/?>([\s\S]*?)<\/(?:antml:)?invoke(?::[A-Za-z0-9_.-]+)?>/gi;
   while ((m = invokeRe.exec(s)) !== null) {
-    const attrs = m[1] || "";
-    const body = m[2] || "";
+    const colonName = (m[1] || "").trim();
+    const attrs = m[2] || "";
+    const body = m[3] || "";
     const nameAttr = attrs.match(/\bname\s*=\s*["']([^"']+)["']/i);
-    let toolName = nameAttr ? nameAttr[1].trim() : "";
+    let toolName = colonName || (nameAttr ? nameAttr[1].trim() : "");
     const args = {};
     const paramRe = /<(?:antml:)?parameter\s+[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/(?:antml:)?parameter>/gi;
     let pm;
@@ -1341,13 +1369,13 @@ export function extractTextToolCalls(text) {
   return calls;
 }
 
-/** 剥掉文本里的 <tool_call> / <invoke> / <function_calls> / <parameter> 块（抢救失败时的兜底，绝不能把标记发给用户）。 */
+/** 剥掉文本里的 <tool_call> / <invoke> / <invoke:xxx> / <function_calls> / <parameter> 块（抢救失败时的兜底，绝不能把标记发给用户）。 */
 export function stripTextToolCalls(text) {
   return String(text || "")
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
     .replace(/<(?:antml:)?function_calls>[\s\S]*?<\/(?:antml:)?function_calls>/gi, "")
-    .replace(/<(?:antml:)?invoke(?:\s[^>]*)?\/?>[\s\S]*?<\/(?:antml:)?invoke>/gi, "")
-    .replace(/<\/?(?:antml:)?(?:function_calls|invoke|parameter)(?:\s[^>]*)?\/?>/gi, "")
+    .replace(/<(?:antml:)?invoke(?::[A-Za-z0-9_.-]+)?(?:\s[^>]*)?\/?>[\s\S]*?<\/(?:antml:)?invoke(?::[A-Za-z0-9_.-]+)?>/gi, "")
+    .replace(/<\/?(?:antml:)?(?:function_calls|invoke(?::[A-Za-z0-9_.-]+)?|parameter)(?:\s[^>]*)?\/?>/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
