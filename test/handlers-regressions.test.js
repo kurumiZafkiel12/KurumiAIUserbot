@@ -1802,6 +1802,16 @@ test("交互完善：自然语言重画、pending 取消、输错命令提示与
         { name: "img1", model: "mock-img", baseURL: "https://img.invalid/v1", apiKey: "K", dailyLimit: 0, image: true },
       ],
     },
+    model: (params) => {
+      const sys = params.messages?.[0]?.content || "";
+      const out = sys.includes("生图提示词编写助手")
+        ? "夕阳下的海边灯塔，暖橙色晚霞与海浪，电影感构图"
+        : "离线回答。";
+      if (!params.stream) return { choices: [{ message: { content: out } }] };
+      return (async function* () {
+        yield { choices: [{ delta: { content: out } }] };
+      })();
+    },
     deps: {
       fetchImpl: async (_url, opts) => {
         const body = JSON.parse(opts.body);
@@ -1811,13 +1821,13 @@ test("交互完善：自然语言重画、pending 取消、输错命令提示与
     },
   });
 
-  // 1) 自然语言生图后直接说「再来一张」复用上次提示词重画
+  // 1) 自然语言生图先经聊天 API 扩写提示词，再直接说「再来一张」复用上次扩写后的提示词重画
   await f.handler(f.event("画一张 夕阳下的海边灯塔"));
   assert.equal(f.files.length, 1);
-  assert.equal(imgPrompts[0], "夕阳下的海边灯塔");
+  assert.match(imgPrompts[0], /夕阳下的海边灯塔.*晚霞/);
   await f.handler(f.event("再来一张"));
   assert.equal(f.files.length, 2);
-  assert.equal(imgPrompts[1], "夕阳下的海边灯塔");
+  assert.equal(imgPrompts[1], imgPrompts[0]);
 
   // 2) pending 活跃时发「取消」立即终止
   await f.handler(f.event("/ai 换模型"));
@@ -1879,4 +1889,20 @@ test("v0.2.9 Claude/Kiro 吐出 <invoke/> XML 文本工具调用：真执行生�
   assert.ok(!allVisible.includes("<invoke"), "绝不能把 <invoke XML 标记发给用户");
   assert.ok(!allVisible.includes("<parameter"), "绝不能把 <parameter XML 标记发给用户");
   assert.ok(allVisible.includes("画好啦"), "重答后的自然语言回复应正常发出");
+});
+
+test("v0.2.10 群内转发带 @机器人 的旧消息不误触发，避免刷额度", async () => {
+  const f = fixture({
+    config: {
+      providers: [
+        { name: "default", model: "mock-chat", baseURL: "https://offline.invalid/v1", apiKey: "K", dailyLimit: 0 },
+        { name: "img1", model: "mock-img", baseURL: "https://img.invalid/v1", apiKey: "K", dailyLimit: 0, image: true },
+      ],
+    },
+  });
+  const ev = f.event("@mybot 画一张 蕾塞的图", { group: true, chat: "-100888", sender: "333" });
+  ev.message.fwdFrom = { fromName: "Aether Code" };
+  await f.handler(ev);
+  assert.equal(f.files.length, 0, "群内转发消息不应触发二次生图");
+  assert.equal(f.sends.length, 0, "群内转发消息不应触发回复");
 });

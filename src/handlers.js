@@ -2884,6 +2884,34 @@ if (timer) clearTimeout(timer);
     return fallback;
   }
 
+  /**
+   * 统一由聊天 API 把用户的简短生图需求扩写成专业、精准的生图提示词（v0.2.10）：
+   * 涉及已知动漫/游戏/影视角色时补齐英文/日文原名、作品名及标志性外貌特征（发色/瞳色/服装/配饰），
+   * 避免海外生图模型不认中文简称而画偏；聊天 API 不可用或失败时自动回退用户原话，绝不阻塞生图。
+   */
+  async function expandImagePromptWithLLM(rawPrompt) {
+    const fallback = String(rawPrompt || "").trim();
+    if (!fallback) return "";
+    try {
+      const out = await askModelOnce(
+        [
+          {
+            role: "system",
+            content:
+              "你是生图提示词编写助手。把用户的生图需求扩写成一段精准、自然、直接可用于文生图模型的提示词（中英混排或英文均可）。规则：1. 若涉及已知动漫/游戏/影视角色，必须写出角色英文或日文原名与作品名（如 Reze from Chainsaw Man、Kurumi Tokisaki from Date A Live），并准确写出其标志性外貌特征（发色、发型、瞳色、标志性配饰与服装），严禁编造错误的发色或设定；对不确定的冷门角色只保留用户原描述，不要胡编外貌。2. 严格保留用户明确要求的服装、场景、风格与画质约束（如校服、写实、去掉AI味等），不要擅自篡改。3. 只输出最终提示词本身一行，不要引号、不要前缀、不要任何解释。",
+          },
+          { role: "user", content: `用户的生图需求：${fallback}` },
+        ],
+        { coolDownOnFail: false },
+      );
+      const cleaned = String(out || "").trim().replace(/^["「『]+|["」』]+$/g, "").trim();
+      if (cleaned && cleaned.length >= 2 && cleaned.length <= 1500) return cleaned;
+    } catch (err) {
+      logger.warn(`生图提示词扩写失败，回落原始描述：${err.message}`);
+    }
+    return fallback;
+  }
+
   async function handleImageGen(msg, chatId, senderId, speakerName, parsed, options = {}) {
     const provider = pool.firstImageProvider();
     if (!provider) {
@@ -2894,8 +2922,8 @@ if (timer) clearTimeout(timer);
       }
       return;
     }
-    const prompt = options.overridePrompt ? String(options.overridePrompt).trim() : extractImagePrompt(parsed.question);
-    if (!prompt) {
+    const rawPrompt = options.overridePrompt ? String(options.overridePrompt).trim() : extractImagePrompt(parsed.question);
+    if (!rawPrompt) {
       await reply(msg, "请告诉我你想生成什么图片，例如：画一张 一只猫。");
       return;
     }
@@ -2914,6 +2942,7 @@ if (timer) clearTimeout(timer);
 
     const genTag = displayModelName(provider.model);
     const genPlaceholderText = genTag ? `（生图中...）-${genTag}` : "（生图中...）";
+    const shouldExpand = !options.skipExpand && !options.overridePrompt;
     let placeholder = options.presetPlaceholder || null;
     if (placeholder) {
       await editPlaceholderText(msg.peerId, placeholder.id, genPlaceholderText).catch(() => {});
@@ -2923,6 +2952,11 @@ if (timer) clearTimeout(timer);
     if (!placeholder) {
       pool.release(provider);
       return;
+    }
+
+    let prompt = rawPrompt;
+    if (shouldExpand) {
+      prompt = await expandImagePromptWithLLM(rawPrompt);
     }
 
     let reservationHeld = true;
@@ -3479,6 +3513,8 @@ if (timer) clearTimeout(timer);
       ).toString();
       // 私聊的判定：peer 是单个用户（userId）且不带群/频道 ID。
       const isPrivateChat = Boolean(msg.peerId?.userId) && !msg.peerId?.chatId && !msg.peerId?.channelId;
+      // 群里转发过来的旧消息可能带着 @机器人 提及（v0.2.10）：忽略群内转发消息，防止别人转发旧指令误触发或刷生图额度。
+      if (!isPrivateChat && msg.fwdFrom) return;
       let senderId = msg.senderId ? msg.senderId.toString() : "";
       // 匿名发言（群管理员开匿名、以群身份发言等）：Telegram 不给发送者 ID（from_id 为空），
       // 以前在这里直接丢弃，表现为「马甲用户不回复」。群里给一个按群合成的匿名身份、
