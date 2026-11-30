@@ -2976,6 +2976,7 @@ if (timer) clearTimeout(timer);
     };
 
     try {
+      logger.info(`生图开始（${provider.name}/${provider.model}）：${prompt.slice(0, 300)}`);
       const buf = await fetchGeneratedImageBuffer(provider, prompt);
       if (!buf || buf.length < 500) {
         logger.error(`生图图片内容异常（${provider.name}）`);
@@ -3085,6 +3086,7 @@ if (timer) clearTimeout(timer);
       }
       let settled = false;
       try {
+        logger.info(`生图工具开始（${provider.name}/${provider.model}）：${p.slice(0, 300)}`);
         const buf = await fetchGeneratedImageBuffer(provider, p);
         if (!buf || buf.length < 500) throw new Error("图片内容不完整");
         const tmp = path.join(os.tmpdir(), `img_${Date.now()}_${Math.floor(Math.random() * 100000)}.png`);

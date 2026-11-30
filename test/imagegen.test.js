@@ -171,6 +171,11 @@ test("isImageRegenOnly / isImageRefinementRequest：回复生成图时准确区�
   assert.equal(isImageRefinementRequest("好看！"), false);
   assert.equal(isImageRefinementRequest("谢谢"), false);
   assert.equal(isVisionIntentOnGeneratedImage("好看！"), false);
+
+  // 询问提示词/模型/原因的问句（真实截图原话）：绝不能误触发再次生图
+  assert.equal(isImageRefinementRequest("你刚才画这张图用的完整提示词是什么?"), false);
+  assert.equal(isImageRefinementRequest("为什么画成金发了？"), false);
+  assert.equal(isImageRefinementRequest("用的什么模型画的"), false);
 });
 
 test("buildMergedImagePrompt：兜底拼接原提示词与修改意见", () => {
