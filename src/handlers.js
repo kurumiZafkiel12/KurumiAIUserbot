@@ -2885,7 +2885,7 @@ if (timer) clearTimeout(timer);
   }
 
   /**
-   * 统一由聊天 API 把用户的简短生图需求扩写成专业、精准的生图提示词（v0.2.10）：
+   * 统一由聊天 API 把用户的简短生图需求扩写成专业、精准的生图提示词（v0.3.0）：
    * 涉及已知动漫/游戏/影视角色时补齐英文/日文原名、作品名及标志性外貌特征（发色/瞳色/服装/配饰），
    * 避免海外生图模型不认中文简称而画偏；聊天 API 不可用或失败时自动回退用户原话，绝不阻塞生图。
    */
@@ -3513,7 +3513,7 @@ if (timer) clearTimeout(timer);
       ).toString();
       // 私聊的判定：peer 是单个用户（userId）且不带群/频道 ID。
       const isPrivateChat = Boolean(msg.peerId?.userId) && !msg.peerId?.chatId && !msg.peerId?.channelId;
-      // 群里转发过来的旧消息可能带着 @机器人 提及（v0.2.10）：忽略群内转发消息，防止别人转发旧指令误触发或刷生图额度。
+      // 群里转发过来的旧消息可能带着 @机器人 提及（v0.3.0）：忽略群内转发消息，防止别人转发旧指令误触发或刷生图额度。
       if (!isPrivateChat && msg.fwdFrom) return;
       let senderId = msg.senderId ? msg.senderId.toString() : "";
       // 匿名发言（群管理员开匿名、以群身份发言等）：Telegram 不给发送者 ID（from_id 为空），

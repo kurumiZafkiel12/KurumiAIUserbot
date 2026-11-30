@@ -1891,7 +1891,7 @@ test("v0.2.9 Claude/Kiro 吐出 <invoke/> XML 文本工具调用：真执行生�
   assert.ok(allVisible.includes("画好啦"), "重答后的自然语言回复应正常发出");
 });
 
-test("v0.2.10 群内转发带 @机器人 的旧消息不误触发，避免刷额度", async () => {
+test("v0.3.0 群内转发带 @机器人 的旧消息不误触发，避免刷额度", async () => {
   const f = fixture({
     config: {
       providers: [
