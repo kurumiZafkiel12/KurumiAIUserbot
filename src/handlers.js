@@ -2885,22 +2885,140 @@ if (timer) clearTimeout(timer);
   }
 
   /**
-   * 统一由聊天 API 把用户的简短生图需求扩写成专业、精准的生图提示词（v0.3.0）：
-   * 涉及已知动漫/游戏/影视角色时补齐英文/日文原名、作品名及标志性外貌特征（发色/瞳色/服装/配饰），
-   * 避免海外生图模型不认中文简称而画偏；聊天 API 不可用或失败时自动回退用户原话，绝不阻塞生图。
+   * 必要时调用内置浏览器搜图 / 网页搜索查证角色外貌（v0.3.1）：
+   * - 仅在配置了搜索后端（Lightpanda 或搜索 Key）时运行；
+   * - 先让聊天模型判断本次需求是否涉及需要查证外貌的具体动漫/游戏/影视角色或特定人物；
+   *   普通风景/物体直接返回空串，零额外开销；
+   * - 命中角色时：若 Lightpanda + 识图池均可用，优先用浏览器搜图拉取 1 张参考图交识图池提炼真实外貌；
+   *   同时用浏览器网页搜索查该角色的发色/瞳色/服装设定作为兜底与交叉印证；
+   * - 任何网络/解析/识图失败均静默降级，绝不阻塞生图。
    */
-  async function expandImagePromptWithLLM(rawPrompt) {
+  async function fetchVisualReferenceForPrompt(rawPrompt) {
+    const q = String(rawPrompt || "").trim();
+    const hasLightpanda = config.searchProvider === "lightpanda";
+    const hasWebSearch = hasLightpanda || Boolean(config.searchApiKey);
+    if (!q || !hasWebSearch) return "";
+
+    let subjectQuery = "";
+    try {
+      const judged = await askModelOnce(
+        [
+          {
+            role: "system",
+            content:
+              "判断这个生图需求是否涉及具体的动漫/游戏/影视/虚拟角色或特定人物外观，需要上网查证其真实外貌（发色、瞳色、发型、配饰）以防画错。如果只是普通物体、风景、动物、泛指人物（如「一只猫」「夕阳下的海边灯塔」「穿白裙的少女」），只输出 NO；如果涉及具体角色或人物（如「蕾塞」「校服狂三」「惠惠」「芙宁娜」），只输出一行适合搜图/搜设定的简短关键词（角色名 + 作品名，不要引号、不要解释），例如：蕾塞 链锯人。",
+          },
+          { role: "user", content: q },
+        ],
+        { coolDownOnFail: false },
+      );
+      const line = String(judged || "").split("\n")[0].trim().replace(/^["「『]+|["」』]+$/g, "").trim();
+      if (!line || /^no$/i.test(line) || line === "不需要" || line === "否") return "";
+      subjectQuery = line.slice(0, 60);
+    } catch {
+      return "";
+    }
+
+    let imageDesc = "";
+    let webDesc = "";
+
+    // 1) 浏览器搜图 + 识图池：拉 1 张真实参考图让识图模型看清发色/瞳色/服装
+    const nowMs = Date.now();
+    const visionItems = flattenVisionPool(config.visionPool).filter((it) => {
+      const e = pool.getByName(it.apiName);
+      return e && !e.disabled && !e.image && e.cooldownUntil <= nowMs && e.counter.canUse(new Date(nowMs));
+    });
+    if (hasLightpanda && visionItems.length > 0) {
+      try {
+        const urls = await imageSearchImpl(`${subjectQuery} 立绘`);
+        for (const u of (urls || []).slice(0, 3)) {
+          try {
+            const imgRes = await fetchImpl(u, { signal: AbortSignal.timeout(8000) });
+            if (!imgRes || !imgRes.ok) continue;
+            const ct = String((imgRes.headers && imgRes.headers.get && imgRes.headers.get("content-type")) || "").toLowerCase();
+            const buf = Buffer.from(await imgRes.arrayBuffer());
+            if (!buf || buf.length < 1000 || buf.length > 8 * 1024 * 1024) continue;
+            const mime = /^image\/(jpeg|png|webp|gif)/.test(ct) ? ct.split(";")[0] : "image/jpeg";
+            const picked = pickVisionEntry(visionItems);
+            const entry = picked ? pool.getByName(picked.apiName) : null;
+            if (!entry || !pool.reserve(entry)) break;
+            let settled = false;
+            try {
+              const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+              const ans = await pool.visionChat(
+                entry,
+                picked.model,
+                [
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "text",
+                        text: `这是角色「${subjectQuery}」的参考图。请只客观描述图中角色的核心外貌特征：发色、发型、瞳色、标志性配饰与服装，控制在 120 字以内，不要提水印、边框或背景字。`,
+                      },
+                      { type: "image_url", image_url: { url: dataUrl } },
+                    ],
+                  },
+                ],
+                (u2) => usageStats.record(picked.model, u2),
+              );
+              pool.markSuccess(entry);
+              settled = true;
+              const cleaned = String(ans || "").trim();
+              if (cleaned && !looksBlindDescription(cleaned)) {
+                imageDesc = cleaned.slice(0, 300);
+                break;
+              }
+            } catch {
+              if (!settled) pool.release(entry);
+            }
+          } catch {
+            // 单张参考图下载失败换下一张。
+          }
+        }
+      } catch (err) {
+        logger.warn(`生图参考搜图失败（${subjectQuery}）：${err.message}`);
+      }
+    }
+
+    // 2) 浏览器网页搜索：核对角色文字设定（发色/瞳色/服装）
+    try {
+      const txt = await webSearchImpl(`${subjectQuery} 外貌 发色 瞳色 服装`);
+      if (txt) webDesc = String(txt).trim().slice(0, 600);
+    } catch (err) {
+      logger.warn(`生图参考网页搜索失败（${subjectQuery}）：${err.message}`);
+    }
+
+    const parts = [];
+    if (imageDesc) parts.push(`【浏览器搜图实看参考】${imageDesc}`);
+    if (webDesc) parts.push(`【浏览器网页设定参考】${webDesc}`);
+    if (parts.length > 0) {
+      logger.info(`生图参考检索完成（${subjectQuery}）：搜图识图=${imageDesc ? "命中" : "无"}，网页=${webDesc ? "命中" : "无"}`);
+    }
+    return parts.join("\n");
+  }
+
+  /**
+   * 统一由聊天 API 把用户的简短生图需求扩写成专业、精准的生图提示词（v0.3.0 / v0.3.1）：
+   * 涉及已知动漫/游戏/影视角色时，必要时先通过内置浏览器搜图/搜设定拿到真实外貌参考，
+   * 补齐英文/日文原名、作品名及标志性外貌特征（发色/瞳色/服装/配饰），避免画偏；
+   * 聊天 API 不可用或失败时自动回退用户原话，绝不阻塞生图。
+   */
+  async function expandImagePromptWithLLM(rawPrompt, referenceContext = "") {
     const fallback = String(rawPrompt || "").trim();
     if (!fallback) return "";
     try {
+      const userContent = referenceContext
+        ? `用户的生图需求：${fallback}\n\n${referenceContext}\n\n请严格以上方参考资料中的真实发色、发型、瞳色与标志性配饰为准（覆盖可能记错的印象），同时保留用户明确指定的服装/场景/风格要求。`
+        : `用户的生图需求：${fallback}`;
       const out = await askModelOnce(
         [
           {
             role: "system",
             content:
-              "你是生图提示词编写助手。把用户的生图需求扩写成一段精准、自然、直接可用于文生图模型的提示词（中英混排或英文均可）。规则：1. 若涉及已知动漫/游戏/影视角色，必须写出角色英文或日文原名与作品名（如 Reze from Chainsaw Man、Kurumi Tokisaki from Date A Live），并准确写出其标志性外貌特征（发色、发型、瞳色、标志性配饰与服装），严禁编造错误的发色或设定；对不确定的冷门角色只保留用户原描述，不要胡编外貌。2. 严格保留用户明确要求的服装、场景、风格与画质约束（如校服、写实、去掉AI味等），不要擅自篡改。3. 只输出最终提示词本身一行，不要引号、不要前缀、不要任何解释。",
+              "你是生图提示词编写助手。把用户的生图需求扩写成一段精准、自然、直接可用于文生图模型的提示词（中英混排或英文均可）。规则：1. 若涉及已知动漫/游戏/影视角色，必须写出角色英文或日文原名与作品名（如 Reze from Chainsaw Man、Kurumi Tokisaki from Date A Live），并准确写出其标志性外貌特征（发色、发型、瞳色、标志性配饰与服装），严禁编造错误的发色或设定；若提供了浏览器检索到的参考资料，必须严格以参考资料中的发色/瞳色/外貌为准。2. 严格保留用户明确要求的服装、场景、风格与画质约束（如校服、写实、去掉AI味等），不要擅自篡改。3. 只输出最终提示词本身一行，不要引号、不要前缀、不要任何解释。",
           },
-          { role: "user", content: `用户的生图需求：${fallback}` },
+          { role: "user", content: userContent },
         ],
         { coolDownOnFail: false },
       );
@@ -2956,7 +3074,8 @@ if (timer) clearTimeout(timer);
 
     let prompt = rawPrompt;
     if (shouldExpand) {
-      prompt = await expandImagePromptWithLLM(rawPrompt);
+      const refCtx = await fetchVisualReferenceForPrompt(rawPrompt);
+      prompt = await expandImagePromptWithLLM(rawPrompt, refCtx);
     }
 
     let reservationHeld = true;
@@ -3086,8 +3205,17 @@ if (timer) clearTimeout(timer);
       }
       let settled = false;
       try {
-        logger.info(`生图工具开始（${provider.name}/${provider.model}）：${p.slice(0, 300)}`);
-        const buf = await fetchGeneratedImageBuffer(provider, p);
+        let finalPrompt = p;
+        // 工具路径（如「@bot 生成蕾塞」）同样在必要时走浏览器搜图/网页核对角色外貌并校正提示词；
+        // 识图+生图组合（skipAfterAnswer）已直接看过用户发来的原图，跳过重复检索。
+        if (!options.skipAfterAnswer) {
+          const refCtx = await fetchVisualReferenceForPrompt(question || p);
+          if (refCtx) {
+            finalPrompt = await expandImagePromptWithLLM(p, refCtx);
+          }
+        }
+        logger.info(`生图工具开始（${provider.name}/${provider.model}）：${finalPrompt.slice(0, 300)}`);
+        const buf = await fetchGeneratedImageBuffer(provider, finalPrompt);
         if (!buf || buf.length < 500) throw new Error("图片内容不完整");
         const tmp = path.join(os.tmpdir(), `img_${Date.now()}_${Math.floor(Math.random() * 100000)}.png`);
         fs.writeFileSync(tmp, buf);
@@ -3112,11 +3240,11 @@ if (timer) clearTimeout(timer);
         settled = true;
         usageStats.record(provider.model, null);
         generatedImages.record(chatId, sentMsg && sentMsg.id, senderId, {
-          prompt: p,
+          prompt: finalPrompt,
           originalQuestion: question,
           model: provider.model,
         });
-        const promptBrief = p.length > 300 ? `${p.slice(0, 300)}…` : p;
+        const promptBrief = finalPrompt.length > 300 ? `${finalPrompt.slice(0, 300)}…` : finalPrompt;
         if (!options.skipAfterAnswer) afterAnswer(chatId, senderId, speakerName, question, `（已按要求生成图片，提示词：${promptBrief}）`);
         return "图片已经生成并发到当前会话里了。回复用户时简短确认即可，不要再说自己不会画图、发不了图。";
       } catch (err) {

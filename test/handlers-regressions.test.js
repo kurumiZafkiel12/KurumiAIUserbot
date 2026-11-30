@@ -1906,3 +1906,65 @@ test("v0.3.0 群内转发带 @机器人 的旧消息不误触发，避免刷额�
   assert.equal(f.files.length, 0, "群内转发消息不应触发二次生图");
   assert.equal(f.sends.length, 0, "群内转发消息不应触发回复");
 });
+
+test("v0.3.1 角色生图在 Lightpanda 开启时自动调用内置浏览器搜图+网页核对，校正发色与外貌", async () => {
+  const imgPrompts = [];
+  const fakePng = Buffer.alloc(1200, 3).toString("base64");
+  const fakeRefJpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(1500, 2)]);
+  const lpUrls = [];
+  const f = fixture({
+    config: {
+      searchProvider: "lightpanda",
+      providers: [
+        { name: "default", model: "mock-chat", baseURL: "https://offline.invalid/v1", apiKey: "K", dailyLimit: 0 },
+        { name: "img1", model: "mock-img", baseURL: "https://img.invalid/v1", apiKey: "K", dailyLimit: 0, image: true },
+      ],
+      visionPool: { default: [{ model: "vision-mock", weight: 1 }] },
+    },
+    model: (params) => {
+      const sys = params.messages?.[0]?.content || "";
+      const usr = params.messages?.[1]?.content || params.messages?.[0]?.content || "";
+      if (params.model === "vision-mock") {
+        return { choices: [{ message: { content: "紫黑色短发，绿色眼睛，脖子戴黑色手雷拉环颈环，白衬衫黑马甲" } }] };
+      }
+      let out = "离线回答。";
+      if (sys.includes("是否涉及具体的动漫")) {
+        out = "蕾塞 链锯人";
+      } else if (sys.includes("生图提示词编写助手")) {
+        assert.ok(String(usr).includes("紫黑色短发"), "扩写提示词应收到浏览器搜图识图拿到的真实发色");
+        out = "Reze from Chainsaw Man, dark purple short hair, green eyes, black choker with grenade pin, cafe uniform";
+      }
+      if (!params.stream) return { choices: [{ message: { content: out } }] };
+      return (async function* () {
+        yield { choices: [{ delta: { content: out } }] };
+      })();
+    },
+    deps: {
+      lightpandaFetch: async (_bin, url) => {
+        lpUrls.push(url);
+        if (url.includes("images.search.yahoo.com")) {
+          return "[reze](https://images.search.yahoo.com/images/view?imgurl=https%3A%2F%2Fimg.example.test%2Freze_ref.jpg&foo=1)";
+        }
+        return "### [蕾塞 - 链锯人](https://wiki.example.test/reze)\n紫黑色短发，绿色瞳孔，咖啡店服务员。";
+      },
+      fetchImpl: async (url, opts) => {
+        if (String(url).includes("reze_ref.jpg")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "image/jpeg" },
+            arrayBuffer: async () => fakeRefJpg,
+          };
+        }
+        const body = JSON.parse(opts.body);
+        imgPrompts.push(body.prompt);
+        return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: fakePng }] }) };
+      },
+    },
+  });
+
+  await f.handler(f.event("画一张 蕾塞的图"));
+  assert.equal(f.files.length, 1, "应成功生成图片");
+  assert.ok(lpUrls.some((u) => u.includes("images.search.yahoo.com")), "应调用内置浏览器搜图");
+  assert.match(imgPrompts[0], /Reze from Chainsaw Man.*dark purple short hair.*green eyes/);
+});
